@@ -10,6 +10,9 @@
 | [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `20 8 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到 | `10 8 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日签到 | `25 8 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `30 8 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `35 8 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_52pojie.py`](./ql_52pojie.py) | 吾爱破解每日签到 | `40 8 * * *` | `POJIE_COOKIE`（必填，兼容 `WUAI_COOKIE`）、`POJIE_UA` / `POJIE_PROXY` / `POJIE_RETRY` / `POJIE_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -33,6 +36,15 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 恩山无线论坛
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_enshan.py
+
+# 途虎养车
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_tuhu.py
+
+# NGA
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_nga.py
+
+# 吾爱破解
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_52pojie.py
 ```
 
 ## 环境变量说明
@@ -96,6 +108,48 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`ENSHAN_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
 - **`ENSHAN_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`ENSHAN_NOTIFY_TITLE`**（可选）：通知标题，默认为 `恩山无线论坛每日签到`。
+
+### `ql_tuhu.py`
+
+- **`TUHU_TOKEN`**（必填，同时兼容 `TUHU_COOKIE`、`TUHU_TOKENS`）：
+  - 单账号：从途虎养车 APP 或微信小程序抓包复制请求头 `Authorization`（带或不带 `Bearer ` 前缀均可）；
+  - 多账号：添加多条同名 `TUHU_TOKEN`（自动用 `&` 拼接）、换行分隔，或填写 JSON 数组：
+    ```json
+    [{"token": "Bearer eyJ...", "channel": "app", "proxy": "http://127.0.0.1:7890"}]
+    ```
+- **`TUHU_CHANNEL`**（可选）：签到渠道，默认 `app`，支持 `WXAPP` 或 `app,WXAPP`。
+- **`TUHU_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
+- **`TUHU_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`。
+- **`TUHU_NOTIFY_TITLE`**（可选）：通知标题，默认为 `途虎养车每日签到`。
+
+### `ql_nga.py`
+
+- **`NGA_COOKIE`**（必填，同时兼容 `NGA_CREDENTIALS`、`NGA_COOKIES`）：
+  - 格式 A（完整 Cookie）：浏览器或 APP 抓包复制含 `ngaPassportUid` 和 `ngaPassportCid` 的完整 Cookie 字符串；
+  - 格式 B（精简凭证）：`UID,AccessToken` 或 `UID#AccessToken`（即 `ngaPassportUid` 与 `ngaPassportCid`）；
+  - 多账号：换行或 `&` 分隔，或填写 JSON 数组：
+    ```json
+    [{"cookie": "ngaPassportUid=12345; ngaPassportCid=xxx", "proxy": "http://127.0.0.1:7890"}]
+    ```
+- **`NGA_TASKS`**（可选）：按需开启任务（逗号分隔），默认 `checkin,mission,share`：
+  - `checkin`：每日刮墙签到
+  - `mission`：动态获取默认任务 + 每日银币 (`mid=2`) / N币 (`mid=30`) / 连签 (`mid=131`) 计数与领奖
+  - `share`：每日 5 次分享任务与领奖 (`mid=149`)
+  - `video`：看视频免广告 + 看视频得 N 币（需等待约 4~5 分钟，默认关闭，可按需追加开启）
+- **`NGA_UA`**（可选）：自定义 `User-Agent`，默认 `Nga_Official/90409`。
+- **`NGA_PROXY`** / **`NGA_RETRY`** / **`NGA_NOTIFY_TITLE`**（可选）：代理、重试次数（默认 `3`）、通知标题（默认 `NGA每日签到`）。
+
+### `ql_52pojie.py`
+
+- **`POJIE_COOKIE`**（必填，同时兼容 `WUAI_COOKIE`、`POJIE_COOKIES`）：
+  - 单账号：登录 [吾爱破解](https://www.52pojie.cn/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（需含 `*_auth=`，建议保留浏览器验证后的 `wzws_cid`）；
+  - 多账号：添加多条同名 `POJIE_COOKIE`、换行分隔，或填写 JSON 数组：
+    ```json
+    [{"cookie": "htVC_2132_auth=...; wzws_cid=...", "ua": "Mozilla/5.0 ...", "proxy": "http://127.0.0.1:7890"}]
+    ```
+- **`POJIE_UA`**（可选）：建议填写与抓取 Cookie 浏览器一致的 `User-Agent`（便于复用 `wzws_cid`）。
+- **`POJIE_PROXY`**（可选）：全局默认代理（建议国内家庭宽带 IP）。
+- **`POJIE_RETRY`** / **`POJIE_NOTIFY_TITLE`**（可选）：重试次数（默认 `3`）、通知标题（默认 `吾爱破解每日签到`）。
 
 ## 通知推送说明
 

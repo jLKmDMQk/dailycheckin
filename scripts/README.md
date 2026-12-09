@@ -6,8 +6,9 @@
 
 | 脚本 | 站点 | 默认定时 | 环境变量 | 依赖 |
 | --- | --- | --- | --- | --- |
-| [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `15 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY`（可选）、`V2EX_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `20 8 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `15 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY` / `V2EX_RETRY` / `V2EX_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `20 8 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到 | `10 8 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -25,6 +26,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 爱奇艺
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_iqiyi.py
+
+# 什么值得买
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_smzdm.py
 ```
 
 ## 环境变量说明
@@ -59,8 +63,26 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`IQIYI_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`IQIYI_NOTIFY_TITLE`**（可选）：通知标题，默认为 `爱奇艺每日签到`。
 
+### `ql_smzdm.py`
+
+- **`SMZDM_COOKIE`**（必填，同时兼容 `SMZDM_COOKIES`）：
+  - 单账号：从浏览器（[www.smzdm.com](https://www.smzdm.com/)）或什么值得买 APP 抓包复制完整 `cookie` 字符串（需包含 `sess`，APP 抓包风控更低）；
+  - 多账号：添加多条同名 `SMZDM_COOKIE`（自动用 `&` 拼接）、换行分隔，或填写 JSON 数组：
+    ```json
+    [{"cookie": "sess=...; ...", "proxy": "http://127.0.0.1:7890", "sk": ""}]
+    ```
+- **`SMZDM_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
+- **`SMZDM_SK`**（可选）：自定义签到 `sk` 参数（不填使用内置默认值）。
+- **`SMZDM_TASKS`**（可选）：按需开启任务（逗号分隔），默认全部启用 `checkin,extra,vip,lottery`：
+  - `checkin`：APP 签名每日签到 + `all_reward` 奖励查询
+  - `extra`：检查并领取连签额外奖励（`extra_reward`）
+  - `vip`：查询昵称、值会员等级、当前经验与到期时间
+  - `lottery`：动态抓取免费转盘活动 ID 并抽奖
+- **`SMZDM_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
+- **`SMZDM_NOTIFY_TITLE`**（可选）：通知标题，默认为 `什么值得买每日签到`。
+
 ## 通知推送说明
 
-所有独立脚本会自动按以下顺序查找并发送通知：
+所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`）：
 1. 青龙内置 `notify.py` / `sendNotify.py`（自动搜索脚本上级目录、`/ql/data/scripts`、`/ql/scripts` 或 `QINGLONG_NOTIFY_DIR`）；
 2. 若未找到青龙通知模块但配置了 `TG_BOT_TOKEN` 和 `TG_USER_ID`（可选 `TG_API_HOST`、`TG_PROXY`），自动直连 Telegram Bot 推送。

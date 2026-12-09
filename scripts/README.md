@@ -9,6 +9,7 @@
 | [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `15 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY` / `V2EX_RETRY` / `V2EX_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `20 8 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到 | `10 8 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日签到 | `25 8 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -29,6 +30,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 什么值得买
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_smzdm.py
+
+# 恩山无线论坛
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_enshan.py
 ```
 
 ## 环境变量说明
@@ -80,6 +84,18 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - `lottery`：动态抓取免费转盘活动 ID 并抽奖
 - **`SMZDM_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`SMZDM_NOTIFY_TITLE`**（可选）：通知标题，默认为 `什么值得买每日签到`。
+
+### `ql_enshan.py`
+
+- **`ENSHAN_COOKIE`**（必填，同时兼容 `ENSHAN_COOKIES`）：
+  - 单账号：登录 [恩山无线论坛](https://www.right.com.cn/forum/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串；
+  - 多账号：添加多条同名 `ENSHAN_COOKIE`（自动用 `&` 拼接）、换行分隔，或填写 JSON 数组：
+    ```json
+    [{"cookie": "TWcq_2132_auth=...; ...", "proxy": "http://127.0.0.1:7890"}]
+    ```
+- **`ENSHAN_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
+- **`ENSHAN_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
+- **`ENSHAN_NOTIFY_TITLE`**（可选）：通知标题，默认为 `恩山无线论坛每日签到`。
 
 ## 通知推送说明
 

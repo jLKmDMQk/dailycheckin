@@ -17,7 +17,9 @@ cron: 20 8 * * *
 3. IQIYI_TASKS (可选)
    - 逗号分隔启用任务列表, 默认全部启用: sign,score,lottery,shake,platinum,v7
    - sign: 自然月签到 | score: 网页积分签到 | lottery: 常规抽奖 | shake: 每天摇一摇 | platinum: 白金抽奖 | v7: V7免费升级星钻
-4. IQIYI_NOTIFY_TITLE (可选)
+4. IQIYI_RETRY (可选)
+   - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
+5. IQIYI_NOTIFY_TITLE (可选)
    - 推送通知标题, 默认为「爱奇艺每日签到」
 """
 
@@ -26,7 +28,7 @@ import json
 import os
 import re
 import time
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 from uuid import uuid4
 
 import requests
@@ -56,13 +58,16 @@ class IqiyiCheckIn:
 
     ALL_TASKS = ("sign", "score", "lottery", "shake", "platinum", "v7")
     ALREADY_SIGNED_KEYWORDS = ("已签到", "已经签到", "到达上限", "重复签到")
-    AUTH_ERROR_CODES = ("Q00304", "A00401", "A0003")
+    AUTH_ERROR_CODES = ("Q00304", "Q00309", "A00401", "A0003")
+    RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     TIMEOUT = 15
+    DEFAULT_RETRIES = 3
 
-    def __init__(self, cookie, proxy="", enabled_tasks=None):
+    def __init__(self, cookie, proxy="", enabled_tasks=None, max_retries=DEFAULT_RETRIES):
         self.cookie_str = cookie
         self.proxy = proxy
         self.enabled_tasks = set(enabled_tasks) if enabled_tasks is not None else set(self.ALL_TASKS)
+        self.max_retries = max(0, int(max_retries))
 
         parsed = self.parse_cookie(cookie)
         self.p00001 = parsed.get("P00001", "")
@@ -113,6 +118,22 @@ class IqiyiCheckIn:
             return f"{text[0]}***{text[-1]}"
         return text
 
+    @staticmethod
+    def _format_error(exc, retries=0):
+        suffix = f" (已重试 {retries} 次)" if retries > 0 else ""
+        text = str(exc)
+        if isinstance(exc, requests.exceptions.ProxyError):
+            return f"代理连接失败{suffix}"
+        if isinstance(exc, requests.exceptions.SSLError):
+            return f"SSL/TLS 握手失败{suffix}"
+        if isinstance(exc, requests.exceptions.Timeout):
+            return f"请求超时{suffix}"
+        if "RemoteDisconnected" in text or "Connection aborted" in text or "Connection reset" in text:
+            return f"连接被远端关闭{suffix}"
+        if isinstance(exc, requests.exceptions.ConnectionError):
+            return f"网络连接失败{suffix}"
+        return f"{exc}{suffix}"
+
     @classmethod
     def parse_user_identity(cls, p00002):
         if not p00002:
@@ -128,25 +149,62 @@ class IqiyiCheckIn:
     def _request_json(self, method, url, **kwargs):
         kwargs.setdefault("timeout", self.TIMEOUT)
         kwargs.setdefault("verify", False)
-        resp = self.session.request(method, url, **kwargs)
-        resp.raise_for_status()
-        return resp.json()
+        retryable = (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+            requests.exceptions.ChunkedEncodingError,
+        )
+        last_exc = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                resp = self.session.request(method, url, **kwargs)
+                if resp.status_code in self.RETRY_STATUS_CODES and attempt < self.max_retries:
+                    delay = 2 ** (attempt + 1)
+                    retry_after = resp.headers.get("Retry-After", "")
+                    if retry_after.isdigit():
+                        delay = min(int(retry_after), 30)
+                    print(
+                        f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} HTTP {resp.status_code}，{delay}s 后重试"
+                    )
+                    self.session.close()
+                    time.sleep(delay)
+                    continue
+                resp.raise_for_status()
+                return resp.json()
+            except retryable as exc:
+                last_exc = exc
+                if attempt < self.max_retries:
+                    delay = 2 ** (attempt + 1)
+                    print(
+                        f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} 网络异常 ({exc})，{delay}s 后重试"
+                    )
+                    self.session.close()
+                    time.sleep(delay)
+                    continue
+                raise
+        raise last_exc
 
     def query_vip_info(self):
         try:
             res = self._request_json("GET", self.VIP_GROWTH_URL, params={"P00001": self.p00001})
         except Exception as exc:
-            return None, f"查询失败: {exc}"
-        if res.get("code") == "A00000":
+            return None, self._format_error(exc, self.max_retries), False
+        code = str(res.get("code", ""))
+        if code == "A00000":
             data = res.get("data") or {}
-            return {
-                "level": data.get("level", 0),
-                "growthvalue": data.get("growthvalue", 0),
-                "distance": data.get("distance", 0),
-                "deadline": data.get("deadline") or "非 VIP 用户",
-                "today_growth": data.get("todayGrowthValue", 0),
-            }, None
-        return None, res.get("msg") or f"code={res.get('code')}"
+            return (
+                {
+                    "level": data.get("level", 0),
+                    "growthvalue": data.get("growthvalue", 0),
+                    "distance": data.get("distance", 0),
+                    "deadline": data.get("deadline") or "非 VIP 用户",
+                    "today_growth": data.get("todayGrowthValue", 0),
+                },
+                None,
+                False,
+            )
+        is_auth_error = code in self.AUTH_ERROR_CODES
+        return None, res.get("msg") or f"code={code}", is_auth_error
 
     def _month_sign_once(self, app_mode=True):
         ts = int(time.time() * 1000)
@@ -213,7 +271,7 @@ class IqiyiCheckIn:
             try:
                 res = self._month_sign_once(app_mode=app_mode)
             except Exception as exc:
-                last_err = str(exc)
+                last_err = self._format_error(exc, self.max_retries)
                 continue
             code = str(res.get("code", ""))
             if code == "A00000":
@@ -258,7 +316,7 @@ class IqiyiCheckIn:
         try:
             res = self._request_json("GET", self.SCORE_SIGN_URL, params=query)
         except Exception as exc:
-            return f"异常: {exc}"
+            return self._format_error(exc, self.max_retries)
         if res.get("code") != "A00000":
             return res.get("message") or res.get("msg") or f"失败 (code={res.get('code')})"
         rows = res.get("data")
@@ -324,7 +382,7 @@ class IqiyiCheckIn:
         try:
             ok, msg, chance = self._draw_once(check_chance=True)
         except Exception as exc:
-            return f"查询异常: {exc}"
+            return self._format_error(exc, self.max_retries)
         if not ok:
             return msg or "获取抽奖次数失败"
         if chance <= 0:
@@ -336,7 +394,7 @@ class IqiyiCheckIn:
             try:
                 draw_ok, prize, _ = self._draw_once(check_chance=False)
             except Exception as exc:
-                awards.append(f"异常({exc})")
+                awards.append(self._format_error(exc, self.max_retries))
                 break
             if draw_ok and prize:
                 awards.append(prize)
@@ -373,7 +431,7 @@ class IqiyiCheckIn:
             try:
                 res = self._request_json("GET", self.SHAKE_URL, params=params)
             except Exception as exc:
-                last_msg = f"异常: {exc}"
+                last_msg = self._format_error(exc, self.max_retries)
                 break
             if res.get("code") == "A00000":
                 data = res.get("data") if isinstance(res.get("data"), dict) else {}
@@ -411,7 +469,7 @@ class IqiyiCheckIn:
                     params={"actCode": act_code, "P00001": self.p00001},
                 )
             except Exception as exc:
-                last_msg = f"异常: {exc}"
+                last_msg = self._format_error(exc, self.max_retries)
                 break
             if res.get("code") != "A00000":
                 last_msg = res.get("msg") or f"code={res.get('code')}"
@@ -425,7 +483,9 @@ class IqiyiCheckIn:
         return last_msg if last_msg and "次数" not in last_msg else "未中奖"
 
     def v7_level_right(self, vip_info):
-        if not vip_info or vip_info.get("deadline") == "非 VIP 用户":
+        if vip_info is None:
+            return "未获取到 VIP 等级，已跳过"
+        if vip_info.get("deadline") == "非 VIP 用户":
             return "非 VIP 用户"
         raw_level = vip_info.get("level", 0)
         level = int(raw_level) if str(raw_level).isdigit() else 0
@@ -439,20 +499,20 @@ class IqiyiCheckIn:
             )
             return res.get("msg") or f"code={res.get('code')}"
         except Exception as exc:
-            return f"异常: {exc}"
+            return self._format_error(exc, self.max_retries)
 
     def run(self):
         if not self.p00001:
             return "签到失败: Cookie 无效，缺少关键字段 P00001"
 
         user_name, nickname = self.parse_user_identity(self.p00002)
-        vip_before, vip_err = self.query_vip_info()
-        if vip_before is None:
+        vip_before, vip_err, is_auth_err = self.query_vip_info()
+        if is_auth_err:
             return "\n".join(
                 [
                     f"用户账号: {user_name}",
                     f"用户昵称: {nickname}",
-                    f"签到失败: {vip_err} (Cookie 可能已过期)",
+                    f"签到失败: {vip_err} (Cookie 已失效，请重新获取)",
                 ]
             )
 
@@ -472,22 +532,27 @@ class IqiyiCheckIn:
             try:
                 task_rows.append((label, fn()))
             except Exception as exc:
-                task_rows.append((label, f"异常: {exc}"))
+                task_rows.append((label, self._format_error(exc, self.max_retries)))
 
         time.sleep(2)
-        vip_after, _ = self.query_vip_info()
+        vip_after, vip_after_err, _ = self.query_vip_info()
         vip = vip_after or vip_before
 
         lines = [
             f"用户账号: {user_name}",
             f"用户昵称: {nickname}",
-            f"VIP 等级: LV{vip['level']}",
-            f"当前成长: {vip['growthvalue']}",
-            f"今日成长: {vip['today_growth']}",
-            f"升级还需: {vip['distance']}",
-            f"VIP 到期: {vip['deadline']}",
-            *(f"{label}: {value}" for label, value in task_rows),
         ]
+        if vip:
+            lines += [
+                f"VIP 等级: LV{vip['level']}",
+                f"当前成长: {vip['growthvalue']}",
+                f"今日成长: {vip['today_growth']}",
+                f"升级还需: {vip['distance']}",
+                f"VIP 到期: {vip['deadline']}",
+            ]
+        else:
+            lines.append(f"VIP 信息: {vip_after_err or vip_err or '获取失败'}")
+        lines += [f"{label}: {value}" for label, value in task_rows]
         return "\n".join(lines)
 
 
@@ -496,6 +561,13 @@ def parse_enabled_tasks():
     if not raw:
         return set(IqiyiCheckIn.ALL_TASKS)
     return {item.strip().lower() for item in re.split(r"[,;\s]+", raw) if item.strip()}
+
+
+def parse_max_retries():
+    raw = (os.getenv("IQIYI_RETRY") or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return IqiyiCheckIn.DEFAULT_RETRIES
 
 
 def load_accounts():
@@ -539,15 +611,21 @@ def main():
         return
 
     enabled_tasks = parse_enabled_tasks()
+    max_retries = parse_max_retries()
     results = []
     for idx, acc in enumerate(accounts, start=1):
         if idx > 1:
             time.sleep(2)
         prefix = f"【账号 {idx}】\n" if len(accounts) > 1 else ""
         try:
-            res = IqiyiCheckIn(cookie=acc["cookie"], proxy=acc["proxy"], enabled_tasks=enabled_tasks).run()
+            res = IqiyiCheckIn(
+                cookie=acc["cookie"],
+                proxy=acc["proxy"],
+                enabled_tasks=enabled_tasks,
+                max_retries=max_retries,
+            ).run()
         except Exception as exc:
-            res = f"签到异常: {exc}"
+            res = f"签到异常: {IqiyiCheckIn._format_error(exc, max_retries)}"
         block = f"{prefix}{res}"
         print(block)
         print("-" * 24)

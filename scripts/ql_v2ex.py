@@ -14,13 +14,16 @@ cron: 15 8 * * *
 2. V2EX_PROXY (可选)
    - 全局默认代理, 例如 http://127.0.0.1:7890 或 http://user:pass@127.0.0.1:7890
    - JSON 配置里单独指定 proxy 时以单账号配置优先
-3. V2EX_NOTIFY_TITLE (可选)
+3. V2EX_RETRY (可选)
+   - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
+4. V2EX_NOTIFY_TITLE (可选)
    - 推送通知标题, 默认为「V2EX 每日签到」
 """
 
 import json
 import os
 import re
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -38,7 +41,9 @@ class V2exCheckIn:
     BASE_URL = "https://www.v2ex.com"
     MISSION_DAILY_URL = f"{BASE_URL}/mission/daily"
     BALANCE_URL = f"{BASE_URL}/balance"
+    RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     TIMEOUT = 20
+    DEFAULT_RETRIES = 3
 
     CLAIMED_MARKERS = (
         "每日登录奖励已领取",
@@ -82,9 +87,10 @@ class V2exCheckIn:
         re.IGNORECASE,
     )
 
-    def __init__(self, cookie, proxy=""):
+    def __init__(self, cookie, proxy="", max_retries=DEFAULT_RETRIES):
         self.cookie_str = cookie
         self.proxy = proxy
+        self.max_retries = max(0, int(max_retries))
 
     @staticmethod
     def parse_cookie(cookie_str):
@@ -295,17 +301,69 @@ class V2exCheckIn:
             ]
         return None
 
+    @staticmethod
+    def _format_error(exc, retries=0):
+        suffix = f" (已重试 {retries} 次)" if retries > 0 else ""
+        text = str(exc)
+        if isinstance(exc, requests.exceptions.ProxyError):
+            return f"代理连接失败{suffix}"
+        if isinstance(exc, requests.exceptions.SSLError):
+            return f"SSL/TLS 握手失败{suffix}"
+        if isinstance(exc, requests.exceptions.Timeout):
+            return f"请求超时{suffix}"
+        if "RemoteDisconnected" in text or "Connection aborted" in text or "Connection reset" in text:
+            return f"连接被远端关闭{suffix}"
+        if isinstance(exc, requests.exceptions.ConnectionError):
+            return f"网络连接失败{suffix}"
+        return f"{exc}{suffix}"
+
     @classmethod
-    def _redeem(cls, session, redeem_url):
+    def _get(cls, session, url, max_retries=DEFAULT_RETRIES, **kwargs):
+        kwargs.setdefault("verify", False)
+        kwargs.setdefault("timeout", cls.TIMEOUT)
+        retryable = (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+            requests.exceptions.ChunkedEncodingError,
+        )
+        last_exc = None
+        for attempt in range(max_retries + 1):
+            try:
+                resp = session.get(url=url, **kwargs)
+                if resp.status_code in cls.RETRY_STATUS_CODES and attempt < max_retries:
+                    delay = 2 ** (attempt + 1)
+                    retry_after = resp.headers.get("Retry-After", "")
+                    if retry_after.isdigit():
+                        delay = min(int(retry_after), 30)
+                    print(
+                        f"[重试 {attempt + 1}/{max_retries}] {urlparse(url).path} HTTP {resp.status_code}，{delay}s 后重试"
+                    )
+                    session.close()
+                    time.sleep(delay)
+                    continue
+                return resp
+            except retryable as exc:
+                last_exc = exc
+                if attempt < max_retries:
+                    delay = 2 ** (attempt + 1)
+                    print(f"[重试 {attempt + 1}/{max_retries}] {urlparse(url).path} 网络异常 ({exc})，{delay}s 后重试")
+                    session.close()
+                    time.sleep(delay)
+                    continue
+                raise
+        raise last_exc
+
+    @classmethod
+    def _redeem(cls, session, redeem_url, max_retries=DEFAULT_RETRIES):
         headers = {"Referer": cls.MISSION_DAILY_URL}
         daily_html = ""
         final_url = ""
         for attempt in range(2):
-            redeem_resp = session.get(
-                url=cls.BASE_URL + redeem_url,
-                verify=False,
+            redeem_resp = cls._get(
+                session,
+                cls.BASE_URL + redeem_url,
+                max_retries=max_retries,
                 headers=headers,
-                timeout=cls.TIMEOUT,
             )
             access_error = cls._check_access_error(redeem_resp)
             if access_error:
@@ -313,7 +371,7 @@ class V2exCheckIn:
             daily_html = redeem_resp.text
             final_url = redeem_resp.url
             if any(marker in daily_html for marker in cls.RECLICK_MARKERS) and attempt == 0:
-                refresh_resp = session.get(url=cls.MISSION_DAILY_URL, verify=False, timeout=cls.TIMEOUT)
+                refresh_resp = cls._get(session, cls.MISSION_DAILY_URL, max_retries=max_retries)
                 access_error = cls._check_access_error(refresh_resp)
                 if access_error:
                     return None, access_error
@@ -330,7 +388,7 @@ class V2exCheckIn:
             or cls._extract_redeem_url(daily_html) is not None
             or not cls._is_already_claimed(daily_html)
         ):
-            verify_resp = session.get(url=cls.MISSION_DAILY_URL, verify=False, timeout=cls.TIMEOUT)
+            verify_resp = cls._get(session, cls.MISSION_DAILY_URL, max_retries=max_retries)
             access_error = cls._check_access_error(verify_resp)
             if access_error:
                 return None, access_error
@@ -342,8 +400,8 @@ class V2exCheckIn:
         return daily_html, None
 
     @classmethod
-    def sign(cls, session):
-        response = session.get(url=cls.MISSION_DAILY_URL, verify=False, timeout=cls.TIMEOUT)
+    def sign(cls, session, max_retries=DEFAULT_RETRIES):
+        response = cls._get(session, cls.MISSION_DAILY_URL, max_retries=max_retries)
         access_error = cls._check_access_error(response)
         if access_error:
             return access_error
@@ -356,17 +414,17 @@ class V2exCheckIn:
             return [{"name": "签到失败", "value": "cookie 可能过期或页面已变更"}]
 
         if redeem_url is not None:
-            daily_html, redeem_error = cls._redeem(session, redeem_url)
+            daily_html, redeem_error = cls._redeem(session, redeem_url, max_retries=max_retries)
             if redeem_error:
                 return redeem_error
 
-        balance_resp = session.get(url=cls.BALANCE_URL, verify=False, timeout=cls.TIMEOUT)
+        balance_resp = cls._get(session, cls.BALANCE_URL, max_retries=max_retries)
         balance_html = balance_resp.text if not cls._check_access_error(balance_resp) else ""
         username, today, total = cls._extract_balance_info(balance_html, daily_html)
 
         streak = cls._extract_streak_days(daily_html)
         if streak == "获取连续签到天数失败":
-            mission_resp = session.get(url=cls.MISSION_DAILY_URL, verify=False, timeout=cls.TIMEOUT)
+            mission_resp = cls._get(session, cls.MISSION_DAILY_URL, max_retries=max_retries)
             if not cls._check_access_error(mission_resp):
                 streak = cls._extract_streak_days(mission_resp.text)
 
@@ -392,8 +450,15 @@ class V2exCheckIn:
                 "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
             }
         )
-        msg = self.sign(session=session)
+        msg = self.sign(session=session, max_retries=self.max_retries)
         return "\n".join(f"{one['name']}: {one['value']}" for one in msg)
+
+
+def parse_max_retries():
+    raw = (os.getenv("V2EX_RETRY") or "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return V2exCheckIn.DEFAULT_RETRIES
 
 
 def load_accounts():
@@ -436,13 +501,14 @@ def main():
         print("未检测到环境变量 V2EX_COOKIE，请先在青龙面板环境变量中配置。")
         return
 
+    max_retries = parse_max_retries()
     results = []
     for idx, acc in enumerate(accounts, start=1):
         prefix = f"【账号 {idx}】\n" if len(accounts) > 1 else ""
         try:
-            res = V2exCheckIn(cookie=acc["cookie"], proxy=acc["proxy"]).run()
+            res = V2exCheckIn(cookie=acc["cookie"], proxy=acc["proxy"], max_retries=max_retries).run()
         except Exception as exc:
-            res = f"签到异常: {exc}"
+            res = f"签到异常: {V2exCheckIn._format_error(exc, max_retries)}"
         block = f"{prefix}{res}"
         print(block)
         print("-" * 24)

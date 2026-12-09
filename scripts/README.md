@@ -7,6 +7,7 @@
 | 脚本 | 站点 | 默认定时 | 环境变量 | 依赖 |
 | --- | --- | --- | --- | --- |
 | [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `15 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY`（可选）、`V2EX_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `20 8 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -19,7 +20,11 @@ ql repo https://github.com/jLKmDMQk/dailycheckin.git "scripts/ql_" "" "" "standa
 ### 方式二：拉取单个脚本
 
 ```bash
+# V2EX
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_v2ex.py
+
+# 爱奇艺
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_iqiyi.py
 ```
 
 ## 环境变量说明
@@ -34,3 +39,21 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
     ```
 - **`V2EX_PROXY`**（可选）：全局默认代理，例如 `http://127.0.0.1:7890` 或 `http://user:pass@127.0.0.1:7890`（JSON 中单账号 `proxy` 优先）。
 - **`V2EX_NOTIFY_TITLE`**（可选）：通知标题，默认为 `V2EX 每日签到`。
+
+### `ql_iqiyi.py`
+
+- **`IQIYI_COOKIE`**（必填，同时兼容 `IQIYI_COOKIES`）：
+  - 单账号：从浏览器访问 [www.iqiyi.com](https://www.iqiyi.com/) 后，在开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（需包含 `P00001`，建议包含 `P00002`、`P00003`、`__dfp`、`QC005`）；
+  - 多账号：添加多条同名 `IQIYI_COOKIE`（自动用 `&` 拼接）、换行分隔，或填写 JSON 数组：
+    ```json
+    [{"cookie": "P00001=...; P00002=...; P00003=...", "proxy": "http://127.0.0.1:7890"}]
+    ```
+- **`IQIYI_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
+- **`IQIYI_TASKS`**（可选）：按需开启任务（逗号分隔），默认全部启用 `sign,score,lottery,shake,platinum,v7`：
+  - `sign`：自然月签到（App 签名，失败自动回退 PC 签名）
+  - `score`：网页积分签到
+  - `lottery`：常规会员抽奖（已升级 `app_v=16.5.0` 修复低版本拒签）
+  - `shake`：每天摇一摇
+  - `platinum`：白金抽奖（自动领次数 + 抽奖）
+  - `v7`：V7 免费升级星钻（低于 V7 自动跳过）
+- **`IQIYI_NOTIFY_TITLE`**（可选）：通知标题，默认为 `爱奇艺每日签到`。

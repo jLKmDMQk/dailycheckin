@@ -66,12 +66,16 @@ def load_ql_notify():
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
                 if hasattr(module, "send"):
+                    if isinstance(getattr(module, "push_config", None), dict):
+                        module.push_config["HITOKOTO"] = False
                     return module.send, file_path
             except Exception as exc:
                 print(f"加载青龙通知模块 {file_path} 失败: {exc}")
     try:
         module = importlib.import_module("notify")
         if hasattr(module, "send"):
+            if isinstance(getattr(module, "push_config", None), dict):
+                module.push_config["HITOKOTO"] = False
             return module.send, "notify"
     except ImportError:
         pass

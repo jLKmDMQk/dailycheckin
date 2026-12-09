@@ -50,12 +50,17 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
     [{"cookie": "P00001=...; P00002=...; P00003=...", "proxy": "http://127.0.0.1:7890"}]
     ```
 - **`IQIYI_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
-- **`IQIYI_TASKS`**（可选）：按需开启任务（逗号分隔），默认全部启用 `sign,score,lottery,shake,platinum,v7`：
-  - `sign`：自然月签到（App 签名，失败自动回退 PC 签名）
-  - `score`：网页积分签到
+- **`IQIYI_TASKS`**（可选）：按需开启任务（逗号分隔），默认启用实测有效任务 `lottery,shake,platinum,v7`：
   - `lottery`：常规会员抽奖（已升级 `app_v=16.5.0` 修复低版本拒签）
   - `shake`：每天摇一摇
   - `platinum`：白金抽奖（自动领次数 + 抽奖）
   - `v7`：V7 免费升级星钻（低于 V7 自动跳过）
+  - 可选追加：`sign`（自然月签到）、`score`（网页积分签到）——爱奇艺现网目前常返回系统异常 / 未激活，默认关闭
 - **`IQIYI_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`IQIYI_NOTIFY_TITLE`**（可选）：通知标题，默认为 `爱奇艺每日签到`。
+
+## 通知推送说明
+
+所有独立脚本会自动按以下顺序查找并发送通知：
+1. 青龙内置 `notify.py` / `sendNotify.py`（自动搜索脚本上级目录、`/ql/data/scripts`、`/ql/scripts` 或 `QINGLONG_NOTIFY_DIR`）；
+2. 若未找到青龙通知模块但配置了 `TG_BOT_TOKEN` 和 `TG_USER_ID`（可选 `TG_API_HOST`、`TG_PROXY`），自动直连 Telegram Bot 推送。

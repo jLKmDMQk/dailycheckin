@@ -20,9 +20,11 @@ cron: 15 8 * * *
    - 推送通知标题, 默认为「V2EX 每日签到」
 """
 
+import importlib.util
 import json
 import os
 import re
+import sys
 import time
 from urllib.parse import urlparse
 
@@ -31,10 +33,78 @@ import urllib3
 
 urllib3.disable_warnings()
 
-try:
-    from notify import send as ql_notify
-except ImportError:
-    ql_notify = None
+
+def load_ql_notify():
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    search_dirs = [
+        os.getenv("QINGLONG_NOTIFY_DIR", "").strip(),
+        script_dir,
+        os.path.dirname(script_dir),
+        os.path.dirname(os.path.dirname(script_dir)),
+        "/ql/data/scripts",
+        "/ql/scripts",
+    ]
+    seen = set()
+    for folder in search_dirs:
+        if not folder or folder in seen or not os.path.isdir(folder):
+            continue
+        seen.add(folder)
+        for filename in ("notify.py", "sendNotify.py"):
+            file_path = os.path.join(folder, filename)
+            if not os.path.isfile(file_path):
+                continue
+            try:
+                if folder not in sys.path:
+                    sys.path.insert(0, folder)
+                spec = importlib.util.spec_from_file_location("_ql_notify", file_path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if hasattr(module, "send"):
+                    return module.send, file_path
+            except Exception as exc:
+                print(f"加载青龙通知模块 {file_path} 失败: {exc}")
+    try:
+        module = importlib.import_module("notify")
+        if hasattr(module, "send"):
+            return module.send, "notify"
+    except ImportError:
+        pass
+    return None, ""
+
+
+def send_notification(title, content):
+    send_fn, source = load_ql_notify()
+    if send_fn is not None:
+        try:
+            send_fn(title, content)
+            print(f"通知推送: 已通过 {source} 发送")
+            return
+        except Exception as exc:
+            print(f"通知推送失败 ({source}): {exc}")
+
+    tg_token = (os.getenv("TG_BOT_TOKEN") or "").strip()
+    tg_user_id = (os.getenv("TG_USER_ID") or "").strip()
+    if tg_token and tg_user_id:
+        api_host = (os.getenv("TG_API_HOST") or "https://api.telegram.org").strip().rstrip("/")
+        if not api_host.startswith(("http://", "https://")):
+            api_host = f"https://{api_host}"
+        tg_proxy = (os.getenv("TG_PROXY") or "").strip()
+        proxies = {"http": tg_proxy, "https": tg_proxy} if tg_proxy else None
+        try:
+            resp = requests.post(
+                f"{api_host}/bot{tg_token}/sendMessage",
+                data={"chat_id": tg_user_id, "text": f"{title}\n\n{content}"},
+                proxies=proxies,
+                timeout=15,
+            )
+            resp.raise_for_status()
+            print("通知推送: 已通过 Telegram Bot 发送")
+            return
+        except Exception as exc:
+            print(f"Telegram 推送失败: {type(exc).__name__}")
+            return
+
+    print("通知推送: 未找到青龙 notify.py 且未配置 TG_BOT_TOKEN/TG_USER_ID，跳过推送")
 
 
 class V2exCheckIn:
@@ -346,7 +416,9 @@ class V2exCheckIn:
                 last_exc = exc
                 if attempt < max_retries:
                     delay = 2 ** (attempt + 1)
-                    print(f"[重试 {attempt + 1}/{max_retries}] {urlparse(url).path} 网络异常 ({exc})，{delay}s 后重试")
+                    print(
+                        f"[重试 {attempt + 1}/{max_retries}] {urlparse(url).path} {cls._format_error(exc)}，{delay}s 后重试"
+                    )
                     session.close()
                     time.sleep(delay)
                     continue
@@ -516,8 +588,7 @@ def main():
 
     content = "\n\n".join(results)
     title = os.getenv("V2EX_NOTIFY_TITLE", "V2EX 每日签到").strip() or "V2EX 每日签到"
-    if ql_notify is not None:
-        ql_notify(title, content)
+    send_notification(title, content)
 
 
 if __name__ == "__main__":

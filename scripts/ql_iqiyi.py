@@ -15,8 +15,9 @@ cron: 20 8 * * *
    - 全局默认代理, 例如 http://127.0.0.1:7890 或 http://user:pass@127.0.0.1:7890
    - JSON 配置里单独指定 proxy 时以单账号配置优先
 3. IQIYI_TASKS (可选)
-   - 逗号分隔启用任务列表, 默认全部启用: sign,score,lottery,shake,platinum,v7
-   - sign: 自然月签到 | score: 网页积分签到 | lottery: 常规抽奖 | shake: 每天摇一摇 | platinum: 白金抽奖 | v7: V7免费升级星钻
+   - 逗号分隔启用任务列表, 默认启用有效任务: lottery,shake,platinum,v7
+   - lottery: 常规抽奖 | shake: 每天摇一摇 | platinum: 白金抽奖 | v7: V7免费升级星钻
+   - 如需尝试已不稳定/可能下线的社区接口, 可手动加入: sign (自然月签到), score (网页积分签到)
 4. IQIYI_RETRY (可选)
    - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
 5. IQIYI_NOTIFY_TITLE (可选)
@@ -24,9 +25,11 @@ cron: 20 8 * * *
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import sys
 import time
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
@@ -36,10 +39,78 @@ import urllib3
 
 urllib3.disable_warnings()
 
-try:
-    from notify import send as ql_notify
-except ImportError:
-    ql_notify = None
+
+def load_ql_notify():
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    search_dirs = [
+        os.getenv("QINGLONG_NOTIFY_DIR", "").strip(),
+        script_dir,
+        os.path.dirname(script_dir),
+        os.path.dirname(os.path.dirname(script_dir)),
+        "/ql/data/scripts",
+        "/ql/scripts",
+    ]
+    seen = set()
+    for folder in search_dirs:
+        if not folder or folder in seen or not os.path.isdir(folder):
+            continue
+        seen.add(folder)
+        for filename in ("notify.py", "sendNotify.py"):
+            file_path = os.path.join(folder, filename)
+            if not os.path.isfile(file_path):
+                continue
+            try:
+                if folder not in sys.path:
+                    sys.path.insert(0, folder)
+                spec = importlib.util.spec_from_file_location("_ql_notify", file_path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if hasattr(module, "send"):
+                    return module.send, file_path
+            except Exception as exc:
+                print(f"加载青龙通知模块 {file_path} 失败: {exc}")
+    try:
+        module = importlib.import_module("notify")
+        if hasattr(module, "send"):
+            return module.send, "notify"
+    except ImportError:
+        pass
+    return None, ""
+
+
+def send_notification(title, content):
+    send_fn, source = load_ql_notify()
+    if send_fn is not None:
+        try:
+            send_fn(title, content)
+            print(f"通知推送: 已通过 {source} 发送")
+            return
+        except Exception as exc:
+            print(f"通知推送失败 ({source}): {exc}")
+
+    tg_token = (os.getenv("TG_BOT_TOKEN") or "").strip()
+    tg_user_id = (os.getenv("TG_USER_ID") or "").strip()
+    if tg_token and tg_user_id:
+        api_host = (os.getenv("TG_API_HOST") or "https://api.telegram.org").strip().rstrip("/")
+        if not api_host.startswith(("http://", "https://")):
+            api_host = f"https://{api_host}"
+        tg_proxy = (os.getenv("TG_PROXY") or "").strip()
+        proxies = {"http": tg_proxy, "https": tg_proxy} if tg_proxy else None
+        try:
+            resp = requests.post(
+                f"{api_host}/bot{tg_token}/sendMessage",
+                data={"chat_id": tg_user_id, "text": f"{title}\n\n{content}"},
+                proxies=proxies,
+                timeout=15,
+            )
+            resp.raise_for_status()
+            print("通知推送: 已通过 Telegram Bot 发送")
+            return
+        except Exception as exc:
+            print(f"Telegram 推送失败: {type(exc).__name__}")
+            return
+
+    print("通知推送: 未找到青龙 notify.py 且未配置 TG_BOT_TOKEN/TG_USER_ID，跳过推送")
 
 
 class IqiyiCheckIn:
@@ -56,6 +127,7 @@ class IqiyiCheckIn:
     LOTTO_GIVE_TIMES_URL = "https://pcell.iqiyi.com/lotto/giveTimes"
     LOTTO_LOTTERY_URL = "https://pcell.iqiyi.com/lotto/lottery"
 
+    DEFAULT_TASKS = ("lottery", "shake", "platinum", "v7")
     ALL_TASKS = ("sign", "score", "lottery", "shake", "platinum", "v7")
     ALREADY_SIGNED_KEYWORDS = ("已签到", "已经签到", "到达上限", "重复签到")
     AUTH_ERROR_CODES = ("Q00304", "Q00309", "A00401", "A0003")
@@ -66,7 +138,7 @@ class IqiyiCheckIn:
     def __init__(self, cookie, proxy="", enabled_tasks=None, max_retries=DEFAULT_RETRIES):
         self.cookie_str = cookie
         self.proxy = proxy
-        self.enabled_tasks = set(enabled_tasks) if enabled_tasks is not None else set(self.ALL_TASKS)
+        self.enabled_tasks = set(enabled_tasks) if enabled_tasks is not None else set(self.DEFAULT_TASKS)
         self.max_retries = max(0, int(max_retries))
 
         parsed = self.parse_cookie(cookie)
@@ -176,7 +248,7 @@ class IqiyiCheckIn:
                 if attempt < self.max_retries:
                     delay = 2 ** (attempt + 1)
                     print(
-                        f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} 网络异常 ({exc})，{delay}s 后重试"
+                        f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} {self._format_error(exc)}，{delay}s 后重试"
                     )
                     self.session.close()
                     time.sleep(delay)
@@ -559,7 +631,7 @@ class IqiyiCheckIn:
 def parse_enabled_tasks():
     raw = (os.getenv("IQIYI_TASKS") or "").strip()
     if not raw:
-        return set(IqiyiCheckIn.ALL_TASKS)
+        return set(IqiyiCheckIn.DEFAULT_TASKS)
     return {item.strip().lower() for item in re.split(r"[,;\s]+", raw) if item.strip()}
 
 
@@ -633,8 +705,7 @@ def main():
 
     content = "\n\n".join(results)
     title = os.getenv("IQIYI_NOTIFY_TITLE", "爱奇艺每日签到").strip() or "爱奇艺每日签到"
-    if ql_notify is not None:
-        ql_notify(title, content)
+    send_notification(title, content)
 
 
 if __name__ == "__main__":

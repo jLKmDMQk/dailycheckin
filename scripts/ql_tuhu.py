@@ -36,7 +36,13 @@ from urllib.parse import urlparse
 import requests
 import urllib3
 
-urllib3.disable_warnings()
+
+def resolve_tls_verify(env_key):
+    raw = (os.getenv(env_key) or os.getenv("INSECURE_TLS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        urllib3.disable_warnings()
+        return False
+    return True
 
 
 def load_ql_notify():
@@ -248,7 +254,8 @@ class TuhuCheckIn:
 
     def _request_once(self, method, url, **kwargs):
         kwargs.setdefault("timeout", self.TIMEOUT)
-        kwargs.setdefault("verify", False)
+        kwargs.setdefault("verify", resolve_tls_verify("TUHU_INSECURE_TLS"))
+        kwargs.setdefault("allow_redirects", False)
         retryable = (
             requests.exceptions.ConnectionError,
             requests.exceptions.Timeout,

@@ -40,7 +40,13 @@ from urllib.parse import quote, urlparse
 import requests
 import urllib3
 
-urllib3.disable_warnings()
+
+def resolve_tls_verify(env_key):
+    raw = (os.getenv(env_key) or os.getenv("INSECURE_TLS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        urllib3.disable_warnings()
+        return False
+    return True
 
 
 def load_ql_notify():
@@ -264,7 +270,7 @@ class SmzdmCheckIn:
             return f"连接被远端关闭{suffix}"
         if isinstance(exc, requests.exceptions.ConnectionError):
             return f"网络连接失败{suffix}"
-        return f"{exc}{suffix}"
+        return f"{type(exc).__name__}{suffix}"
 
     @classmethod
     def _is_success(cls, body):
@@ -303,7 +309,8 @@ class SmzdmCheckIn:
 
     def _request(self, method, url, **kwargs):
         kwargs.setdefault("timeout", self.TIMEOUT)
-        kwargs.setdefault("verify", False)
+        kwargs.setdefault("verify", resolve_tls_verify("SMZDM_INSECURE_TLS"))
+        kwargs.setdefault("allow_redirects", False)
         retryable = (
             requests.exceptions.ConnectionError,
             requests.exceptions.Timeout,
@@ -342,7 +349,12 @@ class SmzdmCheckIn:
         if self._server_time_offset is None:
             self._server_time_offset = 0.0
             try:
-                resp = self.session.get(self.SERVER_TIME_URL, timeout=8, verify=False)
+                resp = self.session.get(
+                    self.SERVER_TIME_URL,
+                    timeout=8,
+                    verify=resolve_tls_verify("SMZDM_INSECURE_TLS"),
+                    allow_redirects=False,
+                )
                 date_hdr = resp.headers.get("Date")
                 if date_hdr:
                     server_sec = parsedate_to_datetime(date_hdr).timestamp()

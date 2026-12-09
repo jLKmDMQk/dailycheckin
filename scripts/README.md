@@ -201,3 +201,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`）：
 1. 青龙内置 `notify.py` / `sendNotify.py`（自动搜索脚本上级目录、`/ql/data/scripts`、`/ql/scripts` 或 `QINGLONG_NOTIFY_DIR`）；
 2. 若未找到青龙通知模块但配置了 `TG_BOT_TOKEN` 和 `TG_USER_ID`（可选 `TG_API_HOST`、`TG_PROXY`），自动直连 Telegram Bot 推送。
+
+## 安全说明
+
+- 所有脚本仅向对应站点官方域名发起请求，不向任何第三方服务外发 Cookie 或 Token。
+- Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数。
+- 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

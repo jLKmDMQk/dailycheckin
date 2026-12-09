@@ -39,7 +39,13 @@ from urllib.parse import urlparse
 import requests
 import urllib3
 
-urllib3.disable_warnings()
+
+def resolve_tls_verify(env_key):
+    raw = (os.getenv(env_key) or os.getenv("INSECURE_TLS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        urllib3.disable_warnings()
+        return False
+    return True
 
 
 def load_ql_notify():
@@ -154,9 +160,13 @@ class NGACheckIn:
                 "Accept": "application/json, text/plain, */*",
                 "Accept-Language": "zh-CN,zh;q=0.9",
                 "Cache-Control": "no-cache",
-                "Cookie": cookie_header,
             }
         )
+        for chunk in cookie_header.split(";"):
+            item = chunk.strip()
+            if "=" in item:
+                ck_k, ck_v = item.split("=", 1)
+                self.session.cookies.set(ck_k.strip(), ck_v.strip(), domain=".ngabbs.com")
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
 
@@ -259,7 +269,13 @@ class NGACheckIn:
         last_exc = None
         for attempt in range(self.max_retries + 1):
             try:
-                resp = self.session.post(self.API_URL, data=payload, timeout=self.TIMEOUT, verify=False)
+                resp = self.session.post(
+                    self.API_URL,
+                    data=payload,
+                    timeout=self.TIMEOUT,
+                    verify=resolve_tls_verify("NGA_INSECURE_TLS"),
+                    allow_redirects=False,
+                )
                 if resp.status_code in self.RETRY_STATUS_CODES and attempt < self.max_retries:
                     delay = 2 ** (attempt + 1)
                     retry_after = resp.headers.get("Retry-After", "")

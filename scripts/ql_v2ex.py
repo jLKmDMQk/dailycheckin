@@ -31,7 +31,13 @@ from urllib.parse import urlparse
 import requests
 import urllib3
 
-urllib3.disable_warnings()
+
+def resolve_tls_verify(env_key):
+    raw = (os.getenv(env_key) or os.getenv("INSECURE_TLS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        urllib3.disable_warnings()
+        return False
+    return True
 
 
 def load_ql_notify():
@@ -389,11 +395,11 @@ class V2exCheckIn:
             return f"连接被远端关闭{suffix}"
         if isinstance(exc, requests.exceptions.ConnectionError):
             return f"网络连接失败{suffix}"
-        return f"{exc}{suffix}"
+        return f"{type(exc).__name__}{suffix}"
 
     @classmethod
     def _get(cls, session, url, max_retries=DEFAULT_RETRIES, **kwargs):
-        kwargs.setdefault("verify", False)
+        kwargs.setdefault("verify", resolve_tls_verify("V2EX_INSECURE_TLS"))
         kwargs.setdefault("timeout", cls.TIMEOUT)
         retryable = (
             requests.exceptions.ConnectionError,
@@ -518,7 +524,8 @@ class V2exCheckIn:
         session = requests.Session()
         if self.proxy:
             session.proxies.update({"http": self.proxy, "https": self.proxy})
-        requests.utils.add_dict_to_cookiejar(session.cookies, cookie)
+        for key, value in cookie.items():
+            session.cookies.set(key, value, domain=".v2ex.com")
         session.headers.update(
             {
                 "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36 Edg/87.0.664.66",

@@ -46,7 +46,13 @@ from urllib.parse import parse_qs, quote, urlparse
 import requests
 import urllib3
 
-urllib3.disable_warnings()
+
+def resolve_tls_verify(env_key):
+    raw = (os.getenv(env_key) or os.getenv("INSECURE_TLS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        urllib3.disable_warnings()
+        return False
+    return True
 
 
 def load_ql_notify():
@@ -247,9 +253,10 @@ class WPSCheckIn:
                 "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
                 "Origin": "https://personal-act.wps.cn",
                 "Referer": "https://personal-act.wps.cn/",
-                "Cookie": self.cookie_header,
             }
         )
+        for ck_k, ck_v in self.cookie_dict.items():
+            self.session.cookies.set(ck_k, ck_v, domain=".wps.cn")
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
 
@@ -327,7 +334,8 @@ class WPSCheckIn:
 
     def _request_json(self, method, url, **kwargs):
         kwargs.setdefault("timeout", self.TIMEOUT)
-        kwargs.setdefault("verify", False)
+        kwargs.setdefault("verify", resolve_tls_verify("WPS_INSECURE_TLS"))
+        kwargs.setdefault("allow_redirects", False)
         retryable = (
             requests.exceptions.ConnectionError,
             requests.exceptions.Timeout,
@@ -415,7 +423,6 @@ class WPSCheckIn:
             "Content-Type": "application/json",
             "User-Agent": self.WXAPP_UA,
             "Referer": self.WXAPP_REFERER,
-            "Cookie": self.cookie_header,
         }
         if self.csrf:
             headers["x-csrftoken"] = self.csrf
@@ -460,6 +467,9 @@ class WPSCheckIn:
         _walk(data)
         for link in links:
             parsed = urlparse(link)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme not in ("http", "https") or not (host == "wps.cn" or host.endswith(".wps.cn")):
+                continue
             parts = [p for p in parsed.path.split("/") if p]
             if "portal" not in parts:
                 continue

@@ -34,7 +34,13 @@ from urllib.parse import quote, urljoin, urlparse
 import requests
 import urllib3
 
-urllib3.disable_warnings()
+
+def resolve_tls_verify(env_key):
+    raw = (os.getenv(env_key) or os.getenv("INSECURE_TLS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        urllib3.disable_warnings()
+        return False
+    return True
 
 
 def load_ql_notify():
@@ -167,11 +173,21 @@ class PojieCheckIn:
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
                 "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
                 "Referer": self.HOME_URL,
-                "Cookie": self.cookie,
             }
         )
+        for chunk in self.cookie.split(";"):
+            item = chunk.strip()
+            if "=" in item:
+                ck_k, ck_v = item.split("=", 1)
+                self.session.cookies.set(ck_k.strip(), ck_v.strip(), domain=".52pojie.cn")
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
+
+    @staticmethod
+    def _is_trusted_url(url):
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        return parsed.scheme in ("http", "https") and (host == "52pojie.cn" or host.endswith(".52pojie.cn"))
 
     @staticmethod
     def sanitize_cookie(cookie_str):
@@ -250,7 +266,7 @@ class PojieCheckIn:
 
     def _request(self, method, url, **kwargs):
         kwargs.setdefault("timeout", self.TIMEOUT)
-        kwargs.setdefault("verify", False)
+        kwargs.setdefault("verify", resolve_tls_verify("POJIE_INSECURE_TLS"))
         retryable = (
             requests.exceptions.ConnectionError,
             requests.exceptions.Timeout,
@@ -358,8 +374,8 @@ class PojieCheckIn:
             return "signed"
         return "unknown"
 
-    @staticmethod
-    def _extract_sign_link(html):
+    @classmethod
+    def _extract_sign_link(cls, html):
         matched = re.search(
             r"""href=["']([^"']*home\.php\?[^"']*mod=task[^"']*do=apply[^"']*id=(\d+)[^"']*)["']""",
             html,
@@ -367,8 +383,10 @@ class PojieCheckIn:
         )
         if matched:
             href = matched.group(1).replace("&amp;", "&")
-            return urljoin(f"{PojieCheckIn.BASE_URL}/", href), matched.group(2)
-        return PojieCheckIn.DEFAULT_APPLY_URL, "2"
+            candidate = urljoin(f"{cls.BASE_URL}/", href)
+            if cls._is_trusted_url(candidate):
+                return candidate, matched.group(2)
+        return cls.DEFAULT_APPLY_URL, "2"
 
     @classmethod
     def _extract_discuz_message(cls, html):
@@ -403,6 +421,8 @@ class PojieCheckIn:
     def _get_following_redirects(self, url, max_hops=5):
         current_url = url
         for _ in range(max_hops):
+            if not self._is_trusted_url(current_url):
+                return None, "", "拒绝跨站重定向 (目标域名非 52pojie.cn)"
             resp = self._request("GET", current_url, allow_redirects=False)
             html = self._decode_response(resp)
             blocked = self._check_blocked(resp, html)

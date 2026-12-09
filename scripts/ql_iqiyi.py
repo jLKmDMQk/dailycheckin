@@ -37,7 +37,13 @@ from uuid import uuid4
 import requests
 import urllib3
 
-urllib3.disable_warnings()
+
+def resolve_tls_verify(env_key):
+    raw = (os.getenv(env_key) or os.getenv("INSECURE_TLS") or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        urllib3.disable_warnings()
+        return False
+    return True
 
 
 def load_ql_notify():
@@ -208,7 +214,7 @@ class IqiyiCheckIn:
             return f"连接被远端关闭{suffix}"
         if isinstance(exc, requests.exceptions.ConnectionError):
             return f"网络连接失败{suffix}"
-        return f"{exc}{suffix}"
+        return f"{type(exc).__name__}{suffix}"
 
     @classmethod
     def parse_user_identity(cls, p00002):
@@ -224,7 +230,8 @@ class IqiyiCheckIn:
 
     def _request_json(self, method, url, **kwargs):
         kwargs.setdefault("timeout", self.TIMEOUT)
-        kwargs.setdefault("verify", False)
+        kwargs.setdefault("verify", resolve_tls_verify("IQIYI_INSECURE_TLS"))
+        kwargs.setdefault("allow_redirects", False)
         retryable = (
             requests.exceptions.ConnectionError,
             requests.exceptions.Timeout,

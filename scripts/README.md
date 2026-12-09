@@ -14,6 +14,7 @@
 | [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `35 8 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_52pojie.py`](./ql_52pojie.py) | 吾爱破解每日签到 | `40 8 * * *` | `POJIE_COOKIE`（必填，兼容 `WUAI_COOKIE`）、`POJIE_UA` / `POJIE_PROXY` / `POJIE_RETRY` / `POJIE_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `45 8 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `50 8 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -49,6 +50,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 哔哩哔哩
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_bilibili.py
+
+# WPS
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_wps.py
 ```
 
 ## 环境变量说明
@@ -177,6 +181,20 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`BILI_SELECT_LIKE`**（可选）：投币时同时点赞，默认 `false`。
 - **`BILI_UP_IDS`**（可选）：优先投币的 UP 主 UID（逗号分隔，自动 WBI 签名获取投稿）。
 - **`BILI_PROXY`** / **`BILI_RETRY`** / **`BILI_NOTIFY_TITLE`**（可选）：代理、重试次数（默认 `3`）、通知标题（默认 `哔哩哔哩每日签到`）。
+
+### `ql_wps.py`
+
+- **`WPS_COOKIE`**（必填，同时兼容 `WPS_TASK_CK`、`WPS_COOKIES`）：
+  - 单账号：登录 WPS 会员中心（[vip.wps.cn](https://vip.wps.cn/)）后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（必须包含 `wps_sid`，建议包含 `uid`、`act_csrf_token` 或 `csrf`）；
+  - 多账号：换行或 `&` 分隔（支持 `备注#Cookie`），或填写 JSON 数组：
+    ```json
+    [{"cookie": "wps_sid=...; uid=...; act_csrf_token=...", "name": "主号", "proxy": "http://127.0.0.1:7890"}]
+    ```
+- **`WPS_TASKS`**（可选）：按需开启模块（逗号分隔），默认全部开启 `applet,benefits,task_center`：
+  - `applet`：WPS 超级会员小程序每日打卡（本地 HMAC-SHA256 签名，无需验证码）
+  - `benefits`：天天领福利（通过 `tiance.wps.cn` 动态发现最新入口，执行打卡领会员、免费试用与天天抽奖）
+  - `task_center`：WPS 任务中心（本地 AES+RSA 签名签到，不依赖第三方代签服务 + 动态浏览/日常任务 + 积分抽奖与查询）
+- **`WPS_PROXY`** / **`WPS_RETRY`** / **`WPS_NOTIFY_TITLE`**（可选）：代理、重试次数（默认 `3`）、通知标题（默认 `WPS每日签到`）。
 
 ## 通知推送说明
 

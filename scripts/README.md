@@ -13,6 +13,7 @@
 | [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `30 8 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `35 8 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_52pojie.py`](./ql_52pojie.py) | 吾爱破解每日签到 | `40 8 * * *` | `POJIE_COOKIE`（必填，兼容 `WUAI_COOKIE`）、`POJIE_UA` / `POJIE_PROXY` / `POJIE_RETRY` / `POJIE_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `45 8 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -45,6 +46,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 吾爱破解
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_52pojie.py
+
+# 哔哩哔哩
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_bilibili.py
 ```
 
 ## 环境变量说明
@@ -150,6 +154,29 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`POJIE_UA`**（可选）：建议填写与抓取 Cookie 浏览器一致的 `User-Agent`（便于复用 `wzws_cid`）。
 - **`POJIE_PROXY`**（可选）：全局默认代理（建议国内家庭宽带 IP）。
 - **`POJIE_RETRY`** / **`POJIE_NOTIFY_TITLE`**（可选）：重试次数（默认 `3`）、通知标题（默认 `吾爱破解每日签到`）。
+
+### `ql_bilibili.py`
+
+- **`BILI_COOKIE`**（必填，同时兼容 `BILIBILI_COOKIE`、`BILI_COOKIES`）：
+  - 单账号：登录 [www.bilibili.com](https://www.bilibili.com/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（必须包含 `SESSDATA` 与 `bili_jct`，建议包含 `buvid3`）；
+  - 多账号：添加多条同名 `BILI_COOKIE`、换行分隔，或填写 JSON 数组（兼容 `dailycheckin` 字段）：
+    ```json
+    [{"cookie": "SESSDATA=...; bili_jct=...", "coin_num": 5, "silver2coin": false, "proxy": "http://127.0.0.1:7890"}]
+    ```
+- **`BILI_TASKS`**（可选）：按需开启任务（逗号分隔），默认 `watch,share,coin,manga,vip,live`（可追加 `silver2coin`）：
+  - `watch`：观看热门视频心跳（+5 经验）
+  - `share`：分享视频（+5 经验）
+  - `coin`：每日投币（配合 `BILI_COIN_NUM`，默认 `0` 避免误扣硬币）
+  - `manga`：哔哩哔哩漫画签到
+  - `vip`：大会员每日 +10 经验、月度权益自动领取（B币券/会员购券/漫画福利）与大积分签到（非大会员自动跳过）
+  - `live`：直播间签到（官方下线时自动忽略）
+  - `silver2coin`：银瓜子兑换硬币（默认关闭，也可设 `BILI_SILVER2COIN=true` 开启）
+- **`BILI_COIN_NUM`**（可选）：每日目标投币数（`0~5`），默认 `0`；设为 `5` 可每日拿满 50 经验。
+- **`BILI_COIN_KEEP`**（可选）：保底保留硬币数，默认 `0`（低于该值停止投币）。
+- **`BILI_SAVE_COINS_LV6`**（可选）：Lv6 满级自动停止投币，默认 `true`。
+- **`BILI_SELECT_LIKE`**（可选）：投币时同时点赞，默认 `false`。
+- **`BILI_UP_IDS`**（可选）：优先投币的 UP 主 UID（逗号分隔，自动 WBI 签名获取投稿）。
+- **`BILI_PROXY`** / **`BILI_RETRY`** / **`BILI_NOTIFY_TITLE`**（可选）：代理、重试次数（默认 `3`）、通知标题（默认 `哔哩哔哩每日签到`）。
 
 ## 通知推送说明
 

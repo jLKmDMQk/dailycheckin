@@ -1,7 +1,7 @@
 #!name=青龙自动抓包同步
 #!desc=抓包后自动将途虎养车、吾爱破解、龙湖 App 的 Cookie/Token 写入青龙面板。只需在模块参数填写一次青龙地址、Client ID 和 Client Secret，所有脚本共用；抓完后建议关闭本模块。
 #!category=青龙签到
-#!arguments=ql_url:,ql_client_id:,ql_client_secret:
+#!arguments=ql_url,ql_client_id,ql_client_secret
 #!arguments-desc=ql_url：青龙面板地址，例如 http://192.168.1.10:5700 或 https://ql.example.com（留空则仅本地通知复制）\n\nql_client_id：青龙「系统设置 → 应用设置」创建的 Client ID（权限只勾选环境变量）\n\nql_client_secret：青龙应用对应的 Client Secret
 
 [Script]

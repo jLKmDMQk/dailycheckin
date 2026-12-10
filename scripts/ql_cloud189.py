@@ -4,25 +4,37 @@ new Env('天翼云盘每日签到');
 cron: 0 5 0 * * *
 
 独立版天翼云盘每日签到脚本 (适用于青龙面板 / 本地定时任务)
-采用 2026 新版 WAP OAuth2 RSA 账密自动登录流程 (内置纯 Python RSA 加密, 无需额外安装 rsa 库),
-免抓包每日自动签到领取永久云盘空间。
+支持免关设备锁的 SSON / COOKIE_LOGIN_USER / Token 凭证签到 (配合 Surge 一键抓包),
+同时保留 PC OAuth2 RSA 账密登录 (内置纯 Python RSA 加密, 无需额外安装 rsa 库),
+并自动在本地缓存 accessToken / refreshToken 实现长期自动续期。
 
 环境变量说明:
-1. CLOUD189_ACCOUNT (必填, 同时兼容 TY_ACCOUNT 或旧版 TY_USERNAME + TY_PASSWORD)
-   - 格式 A (推荐, 单账号或多账号换行/&分隔): 手机号#密码
+1. CLOUD189_COOKIE (推荐, 免关设备锁, 支持 Surge「天翼云盘 Get Cookie」自动抓取)
+   - 格式 A (Surge 抓包 JSON 数组):
+     [{"sson": "...", "deviceId": "...", "cookieLoginUser": "...", "name": "主号"}]
+   - 格式 B (Cookie 字符串, 包含 SSON=... 或 COOKIE_LOGIN_USER=... 或 SESSIONKEY=...):
+     SSON=xxxxxxxx; DEVICEID=xxxxxxxx
+   - 多账号可用换行或 && 分隔
+2. CLOUD189_ACCOUNT (可选, 账密登录, 兼容 TY_ACCOUNT 或 CLOUD189_USERNAME/CLOUD189_PASSWORD、TY_USERNAME/TY_PASSWORD)
+   - 格式 A (单账号或多账号换行/&分隔): 手机号#密码
      例如: 13800138000#MyPassword123
    - 格式 B (JSON 数组):
-     [{"username": "13800138000", "password": "MyPassword123", "name": "主号", "proxy": "http://127.0.0.1:7890"}]
-   - 格式 C (兼容模式): TY_USERNAME 与 TY_PASSWORD (多账号用 & 分隔)
-2. CLOUD189_PROXY (可选)
+     [{"username": "13800138000", "password": "MyPassword123", "deviceId": "", "name": "主号", "proxy": "http://127.0.0.1:7890"}]
+   - 若同时配置了单账号 CLOUD189_COOKIE 与账密, 脚本会自动合并为同一账号并优先使用 Cookie/Token 登录。
+3. CLOUD189_DEVICE_ID (可选)
+   - 账密登录时可附加的受信任 DEVICEID Cookie, 用于跳过二次设备校验
+4. CLOUD189_PROXY (可选)
    - 全局默认代理, 例如 http://127.0.0.1:7890
-3. CLOUD189_RETRY (可选)
+5. CLOUD189_RETRY (可选)
    - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s)
-4. CLOUD189_NOTIFY_TITLE (可选)
+6. CLOUD189_STATE_FILE (可选)
+   - 本地 Token 缓存文件路径, 默认为脚本同目录 .ql_cloud189_state.json (权限 0600)
+7. CLOUD189_NOTIFY_TITLE (可选)
    - 推送通知标题, 默认为「天翼云盘每日签到」
 """
 
 import base64
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -31,7 +43,7 @@ import re
 import secrets
 import sys
 import time
-from urllib.parse import quote, urljoin, urlparse, urlsplit
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 import urllib3
@@ -166,14 +178,12 @@ def _parse_rsa_public_key_der(key_b64):
 
     t1, v1, pos = _der_read_tlv(seq_body, 0)
     if t1 == 0x02:
-        # PKCS#1 RSAPublicKey: SEQUENCE { n INTEGER, e INTEGER }
         t2, v2, _ = _der_read_tlv(seq_body, pos)
         if t2 != 0x02:
             raise ValueError("Invalid RSAPublicKey exponent")
         return int.from_bytes(v1, "big"), int.from_bytes(v2, "big")
 
     if t1 == 0x30:
-        # X.509 SubjectPublicKeyInfo: SEQUENCE { algId SEQUENCE, BIT STRING { RSAPublicKey } }
         t2, v2, _ = _der_read_tlv(seq_body, pos)
         if t2 != 0x03 or len(v2) < 2:
             raise ValueError("Invalid SubjectPublicKeyInfo BIT STRING")
@@ -214,44 +224,194 @@ def mask_account(account):
     return text or "未知账号"
 
 
+def format_bytes(size_bytes):
+    try:
+        val = float(size_bytes)
+    except (TypeError, ValueError):
+        return ""
+    if val < 0:
+        return ""
+    for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
+        if val < 1024.0 or unit == "PB":
+            return f"{val:.2f} {unit}"
+        val /= 1024.0
+    return ""
+
+
+def parse_cookie_map(raw_cookie):
+    out = {}
+    for chunk in str(raw_cookie or "").split(";"):
+        if "=" not in chunk:
+            continue
+        k, v = chunk.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if k and v:
+            out[k] = v
+    return out
+
+
+def get_cookie_ci(cookie_map, target):
+    if target in cookie_map:
+        return cookie_map[target]
+    lower = target.lower()
+    for k, v in cookie_map.items():
+        if k.lower() == lower:
+            return v
+    return ""
+
+
+def default_state_file():
+    custom = (os.getenv("CLOUD189_STATE_FILE") or "").strip()
+    if custom:
+        return custom
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ql_cloud189_state.json")
+
+
+def load_state_store(path):
+    if not path or not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fp:
+            data = json.load(fp)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_state_store(path, data):
+    if not path:
+        return
+    tmp_path = f"{path}.tmp"
+    try:
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            json.dump(data, fp, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except Exception as exc:
+        print(f"保存天翼云盘本地缓存失败: {type(exc).__name__}")
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+
+
 class Cloud189CheckIn:
-    UDB_LOGIN_URL = (
-        "https://m.cloud.189.cn/udb/udb_login.jsp"
-        "?pageId=1&pageKey=default&clientType=wap"
-        "&redirectURL=https://m.cloud.189.cn/zhuanti/2021/shakeLottery/index.html"
-    )
-    APP_CONF_URL = "https://open.e.189.cn/api/logbox/oauth2/wap/appConf.do"
-    LOGIN_SUBMIT_URL = "https://open.e.189.cn/api/logbox/oauth2/loginSubmit.do"
-    USER_SIGN_URL = "https://api.cloud.189.cn/mkt/userSign.action"
+    WEB_URL = "https://cloud.189.cn"
+    AUTH_URL = "https://open.e.189.cn"
+    API_URL = "https://api.cloud.189.cn"
+
+    APP_ID = "8025431004"
+    ACCOUNT_TYPE = "02"
+    CLIENT_TYPE = "10020"
+    RETURN_URL = "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html"
+
+    UNIFY_LOGIN_URL = f"{WEB_URL}/api/portal/unifyLoginForPC.action"
+    APP_CONF_URL = f"{AUTH_URL}/api/logbox/oauth2/appConf.do"
+    ENCRYPT_CONF_URL = f"{AUTH_URL}/api/logbox/config/encryptConf.do"
+    LOGIN_SUBMIT_URL = f"{AUTH_URL}/api/logbox/oauth2/loginSubmit.do"
+    REFRESH_TOKEN_URL = f"{AUTH_URL}/api/oauth2/refreshToken.do"
+    GET_SESSION_URL = f"{API_URL}/getSessionForPC.action"
+    USER_SIGN_URL = f"{WEB_URL}/mkt/userSign.action"
+    USER_SIZE_URL = f"{WEB_URL}/api/portal/getUserSizeInfo.action"
 
     ALLOWED_HOST_SUFFIXES = (".189.cn", "189.cn")
-    WAP_UA = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
-    SIGN_UA = (
-        "Mozilla/5.0 (Linux; Android 12; SM-G930K Build/NRD90M; wv) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 "
-        "Mobile Safari/537.36 Ecloud/8.6.3 Android/31"
+    PC_UA = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     )
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     TIMEOUT = 20
     DEFAULT_RETRIES = 3
 
-    def __init__(self, username, password, *, proxy="", name="", max_retries=DEFAULT_RETRIES):
+    def __init__(
+        self,
+        username="",
+        password="",
+        *,
+        sson="",
+        device_id="",
+        cookie="",
+        cookie_login_user="",
+        session_key="",
+        access_token="",
+        refresh_token="",
+        proxy="",
+        name="",
+        max_retries=DEFAULT_RETRIES,
+        state_file="",
+    ):
         self.username = (username or "").strip()
         self.password = str(password or "")
+        self.sson = (sson or "").strip()
+        self.device_id = (device_id or "").strip()
+        self.cookie = (cookie or "").strip()
+        self.cookie_login_user = (cookie_login_user or "").strip()
+        self.session_key = (session_key or "").strip()
+        self.access_token = (access_token or "").strip()
+        self.refresh_token = (refresh_token or "").strip()
         self.proxy = (proxy or "").strip()
         self.name = (name or "").strip()
         self.max_retries = max(0, int(max_retries))
+        self.state_file = state_file or default_state_file()
+        self.login_name = ""
+        self.auth_mode = ""
+
+        # 若传入完整 Cookie 字符串，自动补全字段
+        if self.cookie:
+            cmap = parse_cookie_map(self.cookie)
+            if not self.sson:
+                self.sson = get_cookie_ci(cmap, "SSON")
+            if not self.device_id:
+                self.device_id = get_cookie_ci(cmap, "DEVICEID")
+            if not self.cookie_login_user:
+                self.cookie_login_user = get_cookie_ci(cmap, "COOKIE_LOGIN_USER")
+            if not self.session_key:
+                self.session_key = get_cookie_ci(cmap, "SESSIONKEY")
 
         self.session = requests.Session()
         self.session.headers.update(
             {
-                "User-Agent": self.WAP_UA,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "User-Agent": self.PC_UA,
+                "Accept": "application/json;charset=UTF-8",
                 "Accept-Language": "zh-CN,zh;q=0.9",
             }
         )
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
+
+    def _state_key(self):
+        seed = (
+            self.username
+            or self.sson
+            or self.refresh_token
+            or self.cookie_login_user
+            or self.session_key
+            or self.access_token
+            or "default"
+        )
+        return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+    def _load_cached_state(self):
+        store = load_state_store(self.state_file)
+        entry = store.get(self._state_key())
+        return entry if isinstance(entry, dict) else {}
+
+    def _save_cached_state(self, **updates):
+        store = load_state_store(self.state_file)
+        key = self._state_key()
+        entry = store.get(key) if isinstance(store.get(key), dict) else {}
+        for k, v in updates.items():
+            if v:
+                entry[k] = v
+        entry["updatedAt"] = int(time.time())
+        store[key] = entry
+        save_state_store(self.state_file, store)
 
     @staticmethod
     def _format_error(exc, retries=0):
@@ -315,11 +475,13 @@ class Cloud189CheckIn:
                 return None, self._format_error(exc, self.max_retries)
         return None, self._format_error(last_exc, self.max_retries)
 
-    def _get_follow_189(self, url, *, headers=None, max_hops=8):
+    def _get_follow_189(self, url, *, params=None, headers=None, max_hops=10):
         cur_url = url
+        cur_params = params
         cur_headers = dict(headers) if headers else {}
         for _ in range(max_hops):
-            resp, err = self._request("GET", cur_url, headers=cur_headers)
+            resp, err = self._request("GET", cur_url, params=cur_params, headers=cur_headers)
+            cur_params = None
             if err or resp is None:
                 return None, err
             if resp.status_code in (301, 302, 303, 307, 308):
@@ -335,177 +497,569 @@ class Cloud189CheckIn:
             return resp, ""
         return None, "登录重定向次数过多"
 
-    @staticmethod
-    def _add_param(url, key, value):
-        if f"{key}=" in url:
-            return url
-        sep = "&" if "?" in url else "?"
-        return f"{url}{sep}{key}={quote(str(value))}"
-
-    @staticmethod
-    def _parse_json_or_jsonp(text):
-        raw = (text or "").strip()
-        if raw.startswith("callbackMsg("):
-            raw = raw[len("callbackMsg(") :]
-            if raw.endswith(");"):
-                raw = raw[:-2]
-            elif raw.endswith(")"):
-                raw = raw[:-1]
-        return json.loads(raw)
-
-    def _fetch_login_page(self):
-        r1, err = self._get_follow_189(self.UDB_LOGIN_URL)
-        if err or r1 is None:
-            return None, "", f"初始化登录页失败 ({err})"
-
-        match = re.search(r"https?://[^\s'\"]+", r1.text or "")
-        if not match or not self._is_allowed_host(match.group(0)):
-            return None, "", "未从登录入口获取到合法 OAuth 跳转地址"
-        auto_url = match.group(0)
-
-        r2, err = self._get_follow_189(auto_url, headers={"Referer": self.UDB_LOGIN_URL})
-        if err or r2 is None:
-            return None, "", f"打开 OAuth 登录页失败 ({err})"
-
-        login_page_url = r2.url.replace("/index.html", "/login.html") if "/index.html" in r2.url else r2.url
-        login_page_url = self._add_param(login_page_url, "protocol", "https")
-        login_page_url = self._add_param(login_page_url, "showback", "true")
-
-        r3, err = self._get_follow_189(login_page_url, headers={"Referer": auto_url})
-        if err or r3 is None:
-            return None, "", f"获取账密登录页失败 ({err})"
-
-        key_match = re.search(r'id=["\']j_rsaKey["\'][^>]*value=["\']([^"\']+)["\']', r3.text or "")
-        if not key_match:
-            key_match = re.search(r'value=["\']([^"\']+)["\'][^>]*id=["\']j_rsaKey["\']', r3.text or "")
-        if not key_match:
-            return None, "", "未能从登录页提取 j_rsaKey"
-        return r3.url, key_match.group(1), ""
-
-    def _fetch_app_conf(self, login_page_url):
-        query = urlsplit(login_page_url).query
-        conf_url = f"{self.APP_CONF_URL}?{query}" if query else self.APP_CONF_URL
-        rc, err = self._request("POST", conf_url, headers={"Referer": login_page_url})
-        if err or rc is None:
-            return None, f"获取 appConf 失败 ({err})"
-        try:
-            conf = rc.json()
-        except ValueError:
-            return None, f"appConf 返回非 JSON (HTTP {rc.status_code})"
-        if str(conf.get("result")) != "0":
-            return None, f"appConf 失败 ({conf.get('msg') or conf.get('result')})"
-        data_conf = conf.get("data") if isinstance(conf.get("data"), dict) else {}
-        if not all(data_conf.get(k) for k in ("paramId", "lt", "reqId", "returnUrl")):
-            return None, "appConf 返回关键参数不完整"
-        return data_conf, ""
-
-    def _submit_login(self, login_page_url, params):
-        r_submit, err = self._request(
-            "GET",
-            self.LOGIN_SUBMIT_URL,
-            params=params,
-            headers={"Referer": login_page_url, "Accept": "*/*"},
-        )
-        if err or r_submit is None:
-            return f"提交登录失败 ({err})"
-        try:
-            res = self._parse_json_or_jsonp(r_submit.text)
-        except Exception:
-            return f"登录响应无法解析 (HTTP {r_submit.status_code})"
-        if str(res.get("result")) != "0":
-            return f"登录失败 ({res.get('msg') or res.get('message') or res.get('result')})"
-        to_url = str(res.get("toUrl") or "").strip()
-        if to_url:
-            _, redir_err = self._get_follow_189(to_url, headers={"Referer": login_page_url})
-            if redir_err:
-                return f"登录回调跳转失败 ({redir_err})"
-        return ""
-
-    def _login(self):
-        login_page_url, rsa_key, err = self._fetch_login_page()
-        if err:
-            return err
-        data_conf, err = self._fetch_app_conf(login_page_url)
-        if err:
-            return err
-
-        lt = str(data_conf["lt"])
-        self.session.headers.update({"lt": lt})
-        user_plain = self.username
-        if str(data_conf.get("hasAt", "false")).lower() == "true" and "@" not in user_plain:
-            user_plain = f"{user_plain}@189.cn"
-
-        try:
-            enc_user = rsa_pkcs1_v15_encrypt_hex(rsa_key, user_plain)
-            enc_pass = rsa_pkcs1_v15_encrypt_hex(rsa_key, self.password)
-        except Exception as exc:
-            return f"RSA 加密失败 ({type(exc).__name__})"
-
+    def _get_session_for_pc(self, *, redirect_url="", access_token=""):
         params = {
-            "apptype": "wap",
-            "appKey": str(data_conf.get("appKey") or "cloud"),
-            "accountType": str(data_conf.get("accountType") or "02"),
-            "dynamicCheck": "false",
-            "userName": f"{{RSA}}{enc_user}",
-            "epd": f"{{RSA}}{enc_pass}",
-            "version": "v2.0",
-            "returnUrl": quote(str(data_conf["returnUrl"]), safe=""),
-            "isConfigurable": "true",
-            "isOauth2": str(data_conf.get("isOauth2", True)).lower(),
-            "state": str(data_conf.get("state") or ""),
-            "paramId": str(data_conf["paramId"]),
-            "lt": lt,
-            "REQID": str(data_conf["reqId"]),
-            "callbackMsg": "callbackMsg",
-        }
-        return self._submit_login(login_page_url, params)
-
-    def _do_sign(self):
-        params = {
+            "appId": self.APP_ID,
+            "clientType": "TELEPC",
+            "version": "6.2",
+            "channelId": "web_cloud.189.cn",
             "rand": str(int(time.time() * 1000)),
-            "clientType": "TELEANDROID",
-            "version": "8.6.3",
-            "model": "SM-G930K",
         }
-        headers = {
-            "User-Agent": self.SIGN_UA,
-            "Referer": "https://m.cloud.189.cn/zhuanti/2016/sign/index.jsp?albumBackupOpened=1",
-            "Accept": "application/json, text/plain, */*",
-        }
-        resp, err = self._request("GET", self.USER_SIGN_URL, params=params, headers=headers)
+        if redirect_url:
+            params["redirectURL"] = redirect_url
+        if access_token:
+            params["accessToken"] = access_token
+
+        resp, err = self._request(
+            "POST",
+            self.GET_SESSION_URL,
+            params=params,
+            headers={"Accept": "application/json;charset=UTF-8"},
+        )
         if err or resp is None:
-            return f"签到请求失败 ({err})"
+            return None, f"换取会话失败 ({err})"
         try:
             data = resp.json()
         except ValueError:
-            return f"签到接口返回非 JSON (HTTP {resp.status_code})"
+            return None, f"换取会话返回非 JSON (HTTP {resp.status_code})"
+        if data.get("sessionKey"):
+            return data, ""
+        msg = data.get("res_message") or data.get("errorMsg") or data.get("res_code") or f"HTTP {resp.status_code}"
+        return None, f"换取会话失败 ({msg})"
+
+    def _refresh_oauth_token(self, refresh_token):
+        resp, err = self._request(
+            "POST",
+            self.REFRESH_TOKEN_URL,
+            data={
+                "clientId": self.APP_ID,
+                "refreshToken": refresh_token,
+                "grantType": "refresh_token",
+                "format": "json",
+            },
+            headers={"Accept": "application/json;charset=UTF-8"},
+        )
+        if err or resp is None:
+            return None, f"刷新 Token 失败 ({err})"
+        try:
+            data = resp.json()
+        except ValueError:
+            return None, f"刷新 Token 返回非 JSON (HTTP {resp.status_code})"
+        if data.get("accessToken"):
+            return data, ""
+        msg = data.get("msg") or data.get("errorMsg") or data.get("result") or f"HTTP {resp.status_code}"
+        return None, f"刷新 Token 失败 ({msg})"
+
+    def _apply_session_payload(self, payload, *, fallback_rt="", fallback_at=""):
+        self.session_key = str(payload.get("sessionKey") or "").strip()
+        login_name = str(payload.get("loginName") or "").strip()
+        if login_name:
+            self.login_name = login_name
+        new_at = str(payload.get("accessToken") or fallback_at or "").strip()
+        new_rt = str(payload.get("refreshToken") or fallback_rt or "").strip()
+        expires_at = int(time.time()) + 6 * 24 * 3600
+        if new_at or new_rt:
+            self._save_cached_state(
+                accessToken=new_at,
+                refreshToken=new_rt,
+                expiresAt=expires_at,
+                loginName=self.login_name,
+            )
+
+    def _try_token_login(self, access_token, refresh_token, expires_at=0):
+        now = int(time.time())
+        if access_token and (not expires_at or expires_at > now + 300):
+            payload, err = self._get_session_for_pc(access_token=access_token)
+            if payload:
+                self._apply_session_payload(payload, fallback_rt=refresh_token, fallback_at=access_token)
+                self.auth_mode = "Token 缓存"
+                return ""
+            print(f"缓存 accessToken 失效 ({err})，尝试 refreshToken 续期")
+
+        if refresh_token:
+            refreshed, err = self._refresh_oauth_token(refresh_token)
+            if refreshed and refreshed.get("accessToken"):
+                new_at = str(refreshed["accessToken"]).strip()
+                new_rt = str(refreshed.get("refreshToken") or refresh_token).strip()
+                exp_sec = int(refreshed.get("expiresIn") or 6 * 24 * 3600)
+                self._save_cached_state(
+                    accessToken=new_at,
+                    refreshToken=new_rt,
+                    expiresAt=int(time.time()) + exp_sec,
+                )
+                payload, sess_err = self._get_session_for_pc(access_token=new_at)
+                if payload:
+                    self._apply_session_payload(payload, fallback_rt=new_rt, fallback_at=new_at)
+                    self.auth_mode = "Token 自动续期"
+                    return ""
+                return sess_err
+            return err
+        return "无可用 Token"
+
+    def _login_by_sson(self):
+        params = {
+            "appId": self.APP_ID,
+            "clientType": self.CLIENT_TYPE,
+            "returnURL": self.RETURN_URL,
+            "timeStamp": str(int(time.time() * 1000)),
+        }
+        r1, err = self._get_follow_189(self.UNIFY_LOGIN_URL, params=params)
+        if err or r1 is None:
+            return f"SSON 初始化登录失败 ({err})"
+
+        # 仅在 .e.189.cn 域写入 SSON Cookie，避免外泄
+        self.session.cookies.set("SSON", self.sson, domain=".e.189.cn", path="/")
+        r2, err = self._get_follow_189(r1.url, headers={"Referer": self.AUTH_URL})
+        if err or r2 is None:
+            return f"SSON 跳转认证失败 ({err})"
+
+        host2 = (urlparse(r2.url).hostname or "").lower()
+        if host2.endswith("open.e.189.cn") or "unifyAccountLogin" in r2.url or "/separate/web/" in r2.url:
+            return "SSON Cookie 已失效，请重新用 Surge 抓包"
+
+        payload, err = self._get_session_for_pc(redirect_url=r2.url)
+        if err or not payload:
+            return f"SSON {err}"
+        self._apply_session_payload(payload)
+        self.auth_mode = "SSON Cookie"
+        return ""
+
+    def _extract_login_params(self, resp):
+        parsed = urlparse(resp.url)
+        q = parse_qs(parsed.query)
+        lt = (q.get("lt") or [""])[0]
+        req_id = (q.get("reqId") or [""])[0]
+        referer = resp.url
+        captcha_token = ""
+        param_id = ""
+        account_type = self.ACCOUNT_TYPE
+        return_url = self.RETURN_URL
+        is_oauth2 = "false"
+
+        if lt and req_id:
+            rc, err = self._request(
+                "POST",
+                self.APP_CONF_URL,
+                data={"version": "2.0", "appKey": self.APP_ID},
+                headers={
+                    "lt": lt,
+                    "REQID": req_id,
+                    "Referer": referer,
+                    "Origin": self.AUTH_URL,
+                    "Accept": "application/json;charset=UTF-8",
+                },
+            )
+            if err or rc is None:
+                return None, f"获取 appConf 失败 ({err})"
+            try:
+                conf = rc.json()
+            except ValueError:
+                return None, f"appConf 返回非 JSON (HTTP {rc.status_code})"
+            if str(conf.get("result")) != "0":
+                return None, f"appConf 失败 ({conf.get('msg') or conf.get('result')})"
+            data_conf = conf.get("data") if isinstance(conf.get("data"), dict) else {}
+            param_id = str(data_conf.get("paramId") or "")
+            account_type = str(data_conf.get("accountType") or self.ACCOUNT_TYPE)
+            return_url = str(data_conf.get("returnUrl") or self.RETURN_URL)
+            is_oauth2 = str(data_conf.get("isOauth2", False)).lower()
+        else:
+            html = resp.text or ""
+            m_lt = re.search(r'lt\s*=\s*"([^"]+)"', html)
+            m_req = re.search(r'reqId\s*=\s*"([^"]+)"', html)
+            m_pid = re.search(r'paramId\s*=\s*"([^"]+)"', html)
+            m_cap = re.search(r"'captchaToken'\s+value='([^']*)'", html)
+            if not (m_lt and m_req and m_pid):
+                return None, "未能从登录页提取认证参数"
+            lt, req_id, param_id = m_lt.group(1), m_req.group(1), m_pid.group(1)
+            if m_cap:
+                captcha_token = m_cap.group(1)
+
+        if not param_id:
+            return None, "未能获取到登录 paramId"
+
+        return {
+            "lt": lt,
+            "reqId": req_id,
+            "paramId": param_id,
+            "captchaToken": captcha_token,
+            "referer": referer,
+            "accountType": account_type,
+            "returnUrl": return_url,
+            "isOauth2": is_oauth2,
+        }, ""
+
+    def _fetch_encrypt_conf(self, login_params):
+        re_resp, err = self._request(
+            "POST",
+            self.ENCRYPT_CONF_URL,
+            data={"appId": self.APP_ID},
+            headers={
+                "lt": login_params["lt"],
+                "REQID": login_params["reqId"],
+                "Referer": login_params["referer"],
+                "Accept": "application/json;charset=UTF-8",
+            },
+        )
+        if err or re_resp is None:
+            return "", "", f"获取加密公钥失败 ({err})"
+        try:
+            enc_json = re_resp.json()
+        except ValueError:
+            return "", "", f"encryptConf 返回非 JSON (HTTP {re_resp.status_code})"
+        enc_data = enc_json.get("data") if isinstance(enc_json.get("data"), dict) else {}
+        pub_key = str(enc_data.get("pubKey") or "").strip()
+        prefix = str(enc_data.get("pre") or "{RSA}")
+        if not pub_key:
+            return "", "", "encryptConf 未返回 pubKey"
+        return pub_key, prefix, ""
+
+    def _submit_password_login(self, login_params, enc_user, enc_pass, prefix, user_finger):
+        form = {
+            "version": "v2.0",
+            "apToken": "",
+            "appKey": self.APP_ID,
+            "accountType": login_params["accountType"],
+            "userName": f"{prefix}{enc_user}",
+            "password": f"{prefix}{enc_pass}",
+            "epd": f"{prefix}{enc_pass}",
+            "validateCode": "",
+            "captchaToken": login_params["captchaToken"],
+            "dynamicCheck": "FALSE",
+            "clientType": self.CLIENT_TYPE,
+            "cb_SaveName": "3",
+            "isOauth2": login_params["isOauth2"],
+            "state": "",
+            "returnUrl": login_params["returnUrl"],
+            "paramId": login_params["paramId"],
+        }
+        headers = {
+            "Referer": login_params["referer"],
+            "Origin": self.AUTH_URL,
+            "lt": login_params["lt"],
+            "REQID": login_params["reqId"],
+            "user-finger": user_finger,
+            "Accept": "application/json;charset=UTF-8",
+        }
+        r_submit, err = self._request("POST", self.LOGIN_SUBMIT_URL, data=form, headers=headers)
+        if err or r_submit is None:
+            return "", f"提交登录失败 ({err})"
+
+        new_device_id = r_submit.cookies.get("DEVICEID") or self.session.cookies.get("DEVICEID", domain=".e.189.cn")
+        if new_device_id:
+            self._save_cached_state(deviceId=new_device_id)
+
+        try:
+            res = r_submit.json()
+        except ValueError:
+            return "", f"登录响应无法解析 (HTTP {r_submit.status_code})"
+
+        result_code = str(res.get("result", ""))
+        msg = str(res.get("msg") or res.get("message") or result_code).strip()
+        if result_code != "0":
+            if result_code == "-133" or "设备ID" in msg or "二次设备校验" in msg:
+                return "", (
+                    f"登录失败 ({msg}；建议用 Surge 抓包配置 CLOUD189_COOKIE 免关设备锁，"
+                    "或在 https://e.dlife.cn/user/index.do 账号安全中关闭设备锁)"
+                )
+            return "", f"登录失败 ({msg})"
+
+        to_url = str(res.get("toUrl") or "").strip()
+        return (to_url, "") if to_url else ("", "登录失败 (未返回 toUrl)")
+
+    def _login_by_password(self):
+        cached = self._load_cached_state()
+        user_finger = str(cached.get("userFinger") or "").strip()
+        if not user_finger:
+            user_finger = str(secrets.randbelow(9_000_000_000) + 1_000_000_000)
+            self._save_cached_state(userFinger=user_finger)
+
+        device_id = self.device_id or str(cached.get("deviceId") or "").strip()
+        if device_id:
+            self.session.cookies.set("DEVICEID", device_id, domain=".e.189.cn", path="/")
+
+        r1, err = self._get_follow_189(
+            self.UNIFY_LOGIN_URL,
+            params={
+                "appId": self.APP_ID,
+                "clientType": self.CLIENT_TYPE,
+                "returnURL": self.RETURN_URL,
+                "timeStamp": str(int(time.time() * 1000)),
+            },
+        )
+        if err or r1 is None:
+            return f"初始化登录页失败 ({err})"
+
+        login_params, err = self._extract_login_params(r1)
+        if not err:
+            pub_key, prefix, err = self._fetch_encrypt_conf(login_params)
+        if err:
+            return err
+
+        try:
+            enc_user = rsa_pkcs1_v15_encrypt_hex(pub_key, self.username)
+            enc_pass = rsa_pkcs1_v15_encrypt_hex(pub_key, self.password)
+        except Exception as exc:
+            return f"RSA 加密失败 ({type(exc).__name__})"
+
+        to_url, err = self._submit_password_login(login_params, enc_user, enc_pass, prefix, user_finger)
+        if not err:
+            payload, err = self._get_session_for_pc(redirect_url=to_url)
+            if not err and payload:
+                self._apply_session_payload(payload)
+                self.auth_mode = "账密登录"
+                return ""
+            err = f"账密登录成功但{err}"
+        return err
+
+    def _prepare_cloud_cookies(self):
+        # 仅将云盘站点 Cookie 注入 .cloud.189.cn 域
+        if self.cookie:
+            for k, v in parse_cookie_map(self.cookie).items():
+                if k.upper() in ("SSON", "DEVICEID"):
+                    continue
+                self.session.cookies.set(k, v, domain=".cloud.189.cn", path="/")
+        if self.cookie_login_user:
+            self.session.cookies.set("COOKIE_LOGIN_USER", self.cookie_login_user, domain=".cloud.189.cn", path="/")
+
+    def _do_sign(self, *, use_session_key=True):
+        params = {
+            "rand": str(int(time.time() * 1000)),
+            "clientType": "TELEANDROID",
+            "version": "9.0.6",
+            "model": "KB2000",
+        }
+        if use_session_key and self.session_key:
+            params["sessionKey"] = self.session_key
+        headers = {
+            "Referer": f"{self.WEB_URL}/web/main/",
+            "Accept": "application/json;charset=UTF-8",
+        }
+        resp, err = self._request("GET", self.USER_SIGN_URL, params=params, headers=headers)
+        if err or resp is None:
+            return None, f"签到请求失败 ({err})", ""
+        try:
+            data = resp.json()
+        except ValueError:
+            return None, f"签到接口返回非 JSON (HTTP {resp.status_code})", ""
 
         if "netdiskBonus" not in data and "isSign" not in data:
-            msg = str(data.get("errorMsg") or data.get("msg") or data.get("errorCode") or "未知响应").strip()
-            return f"签到失败 ({msg})"
+            err_code = str(data.get("errorCode") or data.get("res_code") or "").strip()
+            msg = str(data.get("errorMsg") or data.get("msg") or err_code or "未知响应").strip()
+            return None, f"签到失败 ({msg})", err_code
 
         bonus = data.get("netdiskBonus", 0)
         is_sign = str(data.get("isSign", "true")).lower() == "true"
         if not is_sign:
-            return f"签到成功 (+{bonus} MB 空间)"
-        return f"今日已签到 (本次记录 {bonus} MB 空间)"
+            return True, f"签到成功 (+{bonus} MB 空间)", ""
+        return True, f"今日已签到 (本次记录 {bonus} MB 空间)", ""
+
+    def _fetch_size_info(self, *, use_session_key=True):
+        params = {"sessionKey": self.session_key} if (use_session_key and self.session_key) else None
+        headers = {
+            "Referer": f"{self.WEB_URL}/web/main/",
+            "Accept": "application/json;charset=UTF-8",
+        }
+        resp, err = self._request("GET", self.USER_SIZE_URL, params=params, headers=headers)
+        if err or resp is None or resp.status_code != 200:
+            return ""
+        try:
+            data = resp.json()
+        except ValueError:
+            return ""
+        cloud_info = data.get("cloudCapacityInfo") if isinstance(data.get("cloudCapacityInfo"), dict) else {}
+        used = format_bytes(cloud_info.get("usedSize"))
+        total = format_bytes(cloud_info.get("totalSize"))
+        if used and total:
+            return f"已用 {used} / 总计 {total}"
+        return ""
+
+    def _authenticate(self):
+        errors = []
+        cached = self._load_cached_state()
+        if not self.login_name and cached.get("loginName"):
+            self.login_name = str(cached.get("loginName"))
+
+        # 1. 优先使用缓存或显式传入的 accessToken / refreshToken
+        at = self.access_token or str(cached.get("accessToken") or "").strip()
+        rt = self.refresh_token or str(cached.get("refreshToken") or "").strip()
+        exp = int(cached.get("expiresAt") or 0) if not self.access_token else 0
+        if at or rt:
+            err = self._try_token_login(at, rt, exp)
+            if not err and self.session_key:
+                return True, ""
+            if err and err != "无可用 Token":
+                errors.append(err)
+
+        # 2. 使用 SSON Cookie 换取 sessionKey + refreshToken（免关设备锁）
+        if self.sson:
+            err = self._login_by_sson()
+            if not err and self.session_key:
+                return True, ""
+            if err:
+                errors.append(err)
+
+        # 3. 直接使用已抓取的 sessionKey
+        if self.session_key:
+            self.auth_mode = "SessionKey"
+            return True, ""
+
+        # 4. 使用 COOKIE_LOGIN_USER 直连签到
+        if self.cookie_login_user:
+            self._prepare_cloud_cookies()
+            self.auth_mode = "网页 Cookie"
+            return False, ""
+
+        # 5. 回退到账密登录
+        if self.username and self.password:
+            err = self._login_by_password()
+            if not err and self.session_key:
+                return True, ""
+            if err:
+                errors.append(err)
+
+        return None, "；".join(errors) if errors else "缺少天翼云盘登录凭证"
 
     def run(self):
-        if not self.username or not self.password:
-            return "签到结果: 缺少天翼云盘账号或密码"
+        has_any = any(
+            [
+                self.sson,
+                self.cookie_login_user,
+                self.session_key,
+                self.access_token,
+                self.refresh_token,
+                (self.username and self.password),
+            ]
+        )
+        if not has_any:
+            return "签到结果: 缺少天翼云盘凭证 (请配置 CLOUD189_COOKIE 或 CLOUD189_ACCOUNT)"
 
-        rows = [("账号", self.name or mask_account(self.username))]
-        login_err = self._login()
-        if login_err:
-            rows.append(("签到结果", login_err))
+        use_session_key, auth_err = self._authenticate()
+        display_name = self.name or mask_account(self.username or self.login_name or "Cookie账号")
+        rows = [("账号", display_name)]
+
+        if use_session_key is None:
+            rows.append(("签到结果", auth_err))
             return "\n".join(f"{k}: {v}" for k, v in rows)
 
-        rows.append(("签到结果", self._do_sign()))
+        ok, sign_msg, err_code = self._do_sign(use_session_key=use_session_key)
+        # 若直传 sessionKey 失效，回退尝试网页 Cookie 或账密重新登录
+        if not ok and err_code in ("InvalidSessionKey", "UserInvalidOpenToken"):
+            self.session_key = ""
+            if self.cookie_login_user:
+                self._prepare_cloud_cookies()
+                ok, sign_msg, _ = self._do_sign(use_session_key=False)
+                if ok:
+                    use_session_key = False
+                    self.auth_mode = "网页 Cookie"
+            elif self.username and self.password:
+                re_err = self._login_by_password()
+                if not re_err and self.session_key:
+                    ok, sign_msg, _ = self._do_sign(use_session_key=True)
+                    use_session_key = True
+
+        # 若 COOKIE_LOGIN_USER 失效且同时配置了账密，尝试回退账密登录
+        if not ok and not use_session_key and self.username and self.password:
+            re_err = self._login_by_password()
+            if not re_err and self.session_key:
+                ok, sign_msg, _ = self._do_sign(use_session_key=True)
+                use_session_key = True
+            elif re_err:
+                sign_msg = f"{sign_msg}；{re_err}"
+
+        if self.login_name and not self.name and not self.username:
+            rows[0] = ("账号", mask_account(self.login_name))
+        if self.auth_mode:
+            rows.append(("认证方式", self.auth_mode))
+        rows.append(("签到结果", sign_msg))
+
+        size_text = self._fetch_size_info(use_session_key=use_session_key)
+        if size_text:
+            rows.append(("网盘容量", size_text))
+
         return "\n".join(f"{k}: {v}" for k, v in rows)
 
 
-def load_accounts():
-    default_proxy = (os.getenv("CLOUD189_PROXY") or "").strip()
+def _parse_cookie_entries(raw, default_proxy, default_device_id):
+    if not raw:
+        return []
+    entries = []
+    if raw.startswith("[") or raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            if isinstance(parsed, list):
+                for item in parsed:
+                    if not isinstance(item, dict):
+                        continue
+                    entries.append(
+                        {
+                            "username": str(item.get("username") or "").strip(),
+                            "password": str(item.get("password") or ""),
+                            "sson": str(item.get("sson") or item.get("SSON") or "").strip(),
+                            "device_id": str(
+                                item.get("deviceId")
+                                or item.get("device_id")
+                                or item.get("DEVICEID")
+                                or default_device_id
+                            ).strip(),
+                            "cookie": str(item.get("cookie") or "").strip(),
+                            "cookie_login_user": str(
+                                item.get("cookieLoginUser") or item.get("COOKIE_LOGIN_USER") or ""
+                            ).strip(),
+                            "session_key": str(item.get("sessionKey") or item.get("session_key") or "").strip(),
+                            "access_token": str(item.get("accessToken") or item.get("access_token") or "").strip(),
+                            "refresh_token": str(item.get("refreshToken") or item.get("refresh_token") or "").strip(),
+                            "proxy": str(item.get("proxy") or default_proxy).strip(),
+                            "name": str(item.get("name") or "").strip(),
+                        }
+                    )
+                return entries
+        except json.JSONDecodeError:
+            pass
+
+    for line in re.split(r"[\r\n]+|&&", raw):
+        chunk = line.strip()
+        if not chunk:
+            continue
+        cmap = parse_cookie_map(chunk)
+        if cmap:
+            entries.append(
+                {
+                    "username": "",
+                    "password": "",
+                    "sson": get_cookie_ci(cmap, "SSON"),
+                    "device_id": get_cookie_ci(cmap, "DEVICEID") or default_device_id,
+                    "cookie": chunk,
+                    "cookie_login_user": get_cookie_ci(cmap, "COOKIE_LOGIN_USER"),
+                    "session_key": get_cookie_ci(cmap, "SESSIONKEY") or get_cookie_ci(cmap, "sessionKey"),
+                    "access_token": get_cookie_ci(cmap, "accessToken"),
+                    "refresh_token": get_cookie_ci(cmap, "refreshToken"),
+                    "proxy": default_proxy,
+                    "name": "",
+                }
+            )
+        else:
+            # 裸 SSON 值
+            entries.append(
+                {
+                    "username": "",
+                    "password": "",
+                    "sson": chunk,
+                    "device_id": default_device_id,
+                    "cookie": "",
+                    "cookie_login_user": "",
+                    "session_key": "",
+                    "access_token": "",
+                    "refresh_token": "",
+                    "proxy": default_proxy,
+                    "name": "",
+                }
+            )
+    return entries
+
+
+def _load_password_accounts(default_proxy, default_device_id):
     raw = (os.getenv("CLOUD189_ACCOUNT") or os.getenv("TY_ACCOUNT") or "").strip()
     if raw:
         if raw.startswith("[") or raw.startswith("{"):
@@ -521,6 +1075,9 @@ def load_accounts():
                                 {
                                     "username": str(item["username"]).strip(),
                                     "password": str(item["password"]),
+                                    "device_id": str(
+                                        item.get("deviceId") or item.get("device_id") or default_device_id
+                                    ).strip(),
                                     "proxy": str(item.get("proxy") or default_proxy).strip(),
                                     "name": str(item.get("name") or "").strip(),
                                 }
@@ -545,6 +1102,7 @@ def load_accounts():
                         {
                             "username": user.strip(),
                             "password": pwd,
+                            "device_id": default_device_id,
                             "proxy": default_proxy,
                             "name": "",
                         }
@@ -556,13 +1114,62 @@ def load_accounts():
     if raw_user and raw_pwd:
         users = [u.strip() for u in re.split(r"[\r\n&]+", raw_user) if u.strip()]
         if len(users) == 1:
-            return [{"username": users[0], "password": raw_pwd.strip("\r\n"), "proxy": default_proxy, "name": ""}]
+            return [
+                {
+                    "username": users[0],
+                    "password": raw_pwd.strip("\r\n"),
+                    "device_id": default_device_id,
+                    "proxy": default_proxy,
+                    "name": "",
+                }
+            ]
         pwds = [p.strip("\r\n") for p in raw_pwd.splitlines() if p.strip("\r\n")]
         if len(pwds) != len(users):
             pwds = [p for p in raw_pwd.split("&") if p]
         if len(users) == len(pwds):
-            return [{"username": u, "password": p, "proxy": default_proxy, "name": ""} for u, p in zip(users, pwds)]
+            return [
+                {"username": u, "password": p, "device_id": default_device_id, "proxy": default_proxy, "name": ""}
+                for u, p in zip(users, pwds)
+            ]
     return []
+
+
+def load_accounts():
+    default_proxy = (os.getenv("CLOUD189_PROXY") or "").strip()
+    default_device_id = (os.getenv("CLOUD189_DEVICE_ID") or "").strip()
+
+    raw_cookie = (os.getenv("CLOUD189_COOKIE") or os.getenv("TY_COOKIE") or "").strip()
+    cookie_entries = _parse_cookie_entries(raw_cookie, default_proxy, default_device_id)
+    pwd_entries = _load_password_accounts(default_proxy, default_device_id)
+
+    # 单账号场景下，若同时存在 CLOUD189_COOKIE 与账密环境变量，自动合并为同一账号，避免重复签到
+    if len(cookie_entries) == 1 and len(pwd_entries) == 1 and not cookie_entries[0].get("username"):
+        merged = dict(pwd_entries[0])
+        for k, v in cookie_entries[0].items():
+            if v and (
+                k not in merged
+                or not merged[k]
+                or k
+                in ("sson", "device_id", "cookie", "cookie_login_user", "session_key", "access_token", "refresh_token")
+            ):
+                merged[k] = v
+        return [merged]
+
+    if cookie_entries and pwd_entries:
+        # 若 cookie_entries 仅提供 device_id，则附着给账密账号
+        if all(
+            not any(e.get(k) for k in ("sson", "cookie_login_user", "session_key", "access_token", "refresh_token"))
+            for e in cookie_entries
+        ):
+            dev_id = cookie_entries[0].get("device_id", "")
+            if dev_id:
+                for p in pwd_entries:
+                    if not p.get("device_id"):
+                        p["device_id"] = dev_id
+            return pwd_entries
+        return cookie_entries + pwd_entries
+
+    return cookie_entries or pwd_entries
 
 
 def main():
@@ -574,7 +1181,7 @@ def main():
 
     accounts = load_accounts()
     if not accounts:
-        msg = "未检测到 CLOUD189_ACCOUNT 或 CLOUD189_USERNAME/CLOUD189_PASSWORD (TY_USERNAME/TY_PASSWORD) 环境变量。"
+        msg = "未检测到 CLOUD189_COOKIE 或 CLOUD189_ACCOUNT / CLOUD189_USERNAME 环境变量。"
         print(msg)
         send_notification(title, msg)
         return
@@ -582,8 +1189,15 @@ def main():
     sections = []
     for idx, acc in enumerate(accounts, start=1):
         checker = Cloud189CheckIn(
-            username=acc["username"],
-            password=acc["password"],
+            username=acc.get("username", ""),
+            password=acc.get("password", ""),
+            sson=acc.get("sson", ""),
+            device_id=acc.get("device_id", ""),
+            cookie=acc.get("cookie", ""),
+            cookie_login_user=acc.get("cookie_login_user", ""),
+            session_key=acc.get("session_key", ""),
+            access_token=acc.get("access_token", ""),
+            refresh_token=acc.get("refresh_token", ""),
             proxy=acc.get("proxy", ""),
             name=acc.get("name", ""),
             max_retries=max_retries,

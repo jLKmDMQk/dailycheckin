@@ -19,13 +19,14 @@
  *   - qqmusic      -> QQMUSIC_COOKIE      (QQ 音乐)
  *   - mishop       -> MISHOP_COOKIE       (小米商城)
  *   - youpin       -> YOUPIN_COOKIE       (小米有品)
+ *   - cloud189     -> CLOUD189_COOKIE     (天翼云盘，支持 SSON / COOKIE_LOGIN_USER / SessionKey 免关设备锁)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/quark/aliyunpan/baidunetdisk/qqmusic/mishop/youpin)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/quark/aliyunpan/baidunetdisk/qqmusic/mishop/youpin/cloud189)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -807,6 +808,69 @@
           coreKey: serviceToken,
           richness: 1 + (youpinSession ? 1 : 0) + (distinctId ? 1 : 0),
           status: `serviceToken: ✅ | session: ${youpinSession ? "✅" : "⚠️"}`,
+        };
+      },
+    },
+    cloud189: {
+      title: "天翼云盘",
+      envName: "CLOUD189_COOKIE",
+      remarks: "天翼云盘自动抓取",
+      extract(cookie, cMap) {
+        const q = parseQuery(url);
+        const curSson = getCookieCI(cMap, "SSON");
+        const curDeviceId = getCookieCI(cMap, "DEVICEID");
+        const curLoginUser = getCookieCI(cMap, "COOKIE_LOGIN_USER");
+        const curSessionKey = (
+          pickHeader("sessionkey") ||
+          q.sessionKey ||
+          q.SESSIONKEY ||
+          getCookieCI(cMap, "SESSIONKEY") ||
+          ""
+        ).trim();
+        const curAccessToken = (pickHeader("accesstoken") || q.accessToken || "").trim();
+        const curRefreshToken = (q.refreshToken || "").trim();
+
+        if (!curSson && !curLoginUser && !curSessionKey && !curAccessToken && !curRefreshToken) {
+          return null;
+        }
+
+        const cacheKey = "ql_cloud189_fields_v1";
+        const cached = parseJsonSafe($persistentStore.read(cacheKey)) || {};
+        const sson = curSson || cached.sson || "";
+        const deviceId = curDeviceId || cached.deviceId || "";
+        const cookieLoginUser = curLoginUser || cached.cookieLoginUser || "";
+        const sessionKey = curSessionKey || cached.sessionKey || "";
+        const accessToken = curAccessToken || cached.accessToken || "";
+        const refreshToken = curRefreshToken || cached.refreshToken || "";
+
+        const entry = {};
+        if (sson) entry.sson = sson;
+        if (deviceId) entry.deviceId = deviceId;
+        if (cookieLoginUser) entry.cookieLoginUser = cookieLoginUser;
+        if (sessionKey) entry.sessionKey = sessionKey;
+        if (accessToken) entry.accessToken = accessToken;
+        if (refreshToken) entry.refreshToken = refreshToken;
+
+        $persistentStore.write(JSON.stringify(entry), cacheKey);
+
+        const richness =
+          (sson ? 4 : 0) +
+          (accessToken || refreshToken ? 3 : 0) +
+          (cookieLoginUser ? 2 : 0) +
+          (sessionKey ? 1 : 0) +
+          (deviceId ? 1 : 0);
+        const parts = [];
+        if (sson) parts.push("SSON: ✅");
+        if (cookieLoginUser) parts.push("COOKIE_LOGIN_USER: ✅");
+        if (sessionKey) parts.push("SessionKey: ✅");
+        if (deviceId) parts.push("DEVICEID: ✅");
+        if (accessToken || refreshToken) parts.push("Token: ✅");
+
+        return {
+          value: JSON.stringify([entry]),
+          coreKey: sson || accessToken || refreshToken || cookieLoginUser || sessionKey,
+          richness,
+          status: parts.join(" | "),
         };
       },
     },

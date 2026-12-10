@@ -25,7 +25,7 @@
 | [`ql_baidunetdisk.py`](./ql_baidunetdisk.py) | 百度网盘每日签到与答题 | `0 5 0 * * *` | `BAIDU_NETDISK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`BAIDU_NETDISK_TASKS` / `BAIDU_NETDISK_PROXY` / `BAIDU_NETDISK_RETRY` / `BAIDU_NETDISK_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `0 5 0 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_cloud189.py`](./ql_cloud189.py) | 天翼云盘每日签到 | `0 5 0 * * *` | `CLOUD189_ACCOUNT`（必填，`手机号#密码`，免抓包；兼容 `TY_USERNAME` + `TY_PASSWORD`）、`CLOUD189_PROXY` / `CLOUD189_RETRY` / `CLOUD189_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_cloud189.py`](./ql_cloud189.py) | 天翼云盘每日签到 | `0 5 0 * * *` | `CLOUD189_COOKIE`（推荐，免关设备锁，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）或 `CLOUD189_ACCOUNT` / `CLOUD189_USERNAME`+`CLOUD189_PASSWORD`、`CLOUD189_STATE_FILE` / `CLOUD189_PROXY` / `CLOUD189_RETRY` / `CLOUD189_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_sgcc.py`](./ql_sgcc.py) | 网上国网每日签到 | `0 5 0 * * *` | `SGCC_ACCOUNT`（必填，`手机号#密码`，免抓包）、`SGCC_SMS`（首次新设备验证时填 6 位验证码）、`SGCC_STATE_FILE` / `SGCC_PROXY` / `SGCC_RETRY` / `SGCC_NOTIFY_TITLE`（可选） | `requests` |
 
@@ -323,12 +323,15 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ### `ql_cloud189.py`
 
-- **账号密码配置**（免抓包，任选其一，均完整支持密码中含 `#` / `&` / 特殊符号）：
-  - **推荐（分开填最省心）**：`CLOUD189_USERNAME` + `CLOUD189_PASSWORD`（或兼容 `TY_USERNAME` + `TY_PASSWORD`）；
+- **方式一：Surge 抓包 `CLOUD189_COOKIE`（推荐，免关设备锁）**：
+  - 配合 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 开启 `天翼云盘 Get Cookie`，在 Safari 登录打开 [cloud.189.cn](https://cloud.189.cn/) 或 [e.189.cn](https://e.189.cn/)（或打开天翼云盘 App）即可自动抓取 `SSON` / `COOKIE_LOGIN_USER` / `SessionKey` / `DEVICEID` 并写入青龙；
+  - 抓到 `SSON` 后脚本会自动换取 `accessToken` + `refreshToken` 并缓存到本地 `.ql_cloud189_state.json`（权限 `600`），后续每日自动续期，无需关闭账号设备锁。
+- **方式二：账号密码配置**（任选其一，均完整支持密码中含 `#` / `&` / 特殊符号）：
+  - **分开填**：`CLOUD189_USERNAME` + `CLOUD189_PASSWORD`（或兼容 `TY_USERNAME` + `TY_PASSWORD`）；
   - **JSON 数组**：`CLOUD189_ACCOUNT` 填 `[{"username": "13800138000", "password": "My#&Password!", "name": "主号"}]`；
   - **快捷格式**：`CLOUD189_ACCOUNT` 填 `手机号#密码`（多账号换行或青龙多条同名变量自动区分，不会误切密码里的 `#` 和 `&`）；
-  - 内置纯 Python RSA 加密，无需额外安装 `rsa` 依赖。
-- **`CLOUD189_PROXY`** / **`CLOUD189_RETRY`**（默认 `3`）/ **`CLOUD189_NOTIFY_TITLE`**（可选）。
+  - 若账密登录提示 `设备ID不存在，需要二次设备校验`，改用方式一抓包即可免关设备锁，或登录天翼账号中心 [e.dlife.cn/user/index.do](https://e.dlife.cn/user/index.do) → **账号安全** → 关闭「设备锁」（账密登录成功一次后会缓存 `refreshToken`，之后即使重新开启设备锁也可自动续期）。
+- **`CLOUD189_STATE_FILE`** / **`CLOUD189_DEVICE_ID`** / **`CLOUD189_PROXY`** / **`CLOUD189_RETRY`**（默认 `3`）/ **`CLOUD189_NOTIFY_TITLE`**（可选）。
 
 ### `ql_qqmusic.py`
 
@@ -356,7 +359,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 20 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**与**天翼云盘**为账密自动登录，无需抓包）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 21 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**为账密自动登录，无需抓包）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -384,10 +387,11 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | QQ 音乐 | `QQMUSIC_COOKIE` | 打开 QQ 音乐 App 进「我的 → 会员 → 每日签到」或「金币中心 → 每日签到」（自动附带 `refresh_key`） |
 | 小米商城 | `MISHOP_COOKIE` | 打开小米商城 App 进「我的 → 每日签到」点一次签到 |
 | 小米有品 | `YOUPIN_COOKIE` | 打开小米有品 App 进「我的 → 红包 / 签到有礼」停留 1 秒 |
+| 天翼云盘 | `CLOUD189_COOKIE` | Safari 登录打开 `https://cloud.189.cn/` 再点开 `https://e.189.cn/`（抓 `SSON` 自动换长期 `refreshToken`，免关设备锁），或打开天翼云盘 App |
 
 ## 安全说明
 
 - 所有脚本仅向对应站点官方域名发起请求，不向任何第三方服务外发 Cookie 或 Token。
 - Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数。
-- 本地状态持久化文件（阿里云盘、QQ 音乐、网上国网）默认以 `0600` 权限写入脚本同目录。
+- 本地状态持久化文件（阿里云盘、天翼云盘、QQ 音乐、网上国网）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

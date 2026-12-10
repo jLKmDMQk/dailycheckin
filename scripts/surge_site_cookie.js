@@ -13,7 +13,6 @@
  *   - nodeseek -> NS_COOKIE     (NodeSeek)
  *   - deepflood-> DF_COOKIE     (DeepFlood)
  *   - naixi        -> NAIXI_COOKIE        (奶昔论坛)
- *   - quark        -> QUARK_COOKIE        (夸克网盘)
  *   - aliyunpan    -> ALIYUN_REFRESH_TOKEN (阿里云盘)
  *   - baidunetdisk -> BAIDU_NETDISK_COOKIE (百度网盘)
  *   - qqmusic      -> QQMUSIC_COOKIE      (QQ 音乐)
@@ -25,7 +24,7 @@
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/quark/aliyunpan/baidunetdisk/qqmusic/mishop/youpin)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/baidunetdisk/qqmusic/mishop/youpin)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -595,38 +594,6 @@
           coreKey: authVal,
           richness: 1 + (hasSaltkey ? 1 : 0) + (hasCf ? 1 : 0) + (ua ? 1 : 0),
           status: `*_auth: ✅ | saltkey: ${hasSaltkey ? "✅" : "⚠️"} | cf: ${hasCf ? "✅" : "无"}`,
-        };
-      },
-    },
-    quark: {
-      title: "夸克网盘",
-      envName: "QUARK_COOKIE",
-      remarks: "夸克网盘自动抓取",
-      extract(cookie, cMap) {
-        const q = parseQuery(url);
-        const kps = (q.kps || getCookieCI(cMap, "kps") || "").trim();
-        const sign = (q.sign || getCookieCI(cMap, "sign") || "").trim();
-        const vcode = (q.vcode || getCookieCI(cMap, "vcode") || "").trim();
-        const pus = getCookieCI(cMap, "__pus");
-        const puus = getCookieCI(cMap, "__puus");
-
-        if (kps && sign && vcode) {
-          const entry = { kps, sign, vcode };
-          if (pus || puus) entry.cookie = cookie;
-          return {
-            value: JSON.stringify([entry]),
-            coreKey: `${kps}:${sign}`,
-            richness: 4 + (pus || puus ? 1 : 0),
-            status: `App 凭证 (kps/sign/vcode): ✅${pus || puus ? " | Cookie: ✅" : ""}`,
-          };
-        }
-
-        if (!pus && !puus) return null;
-        return {
-          value: cookie,
-          coreKey: puus || pus,
-          richness: (pus ? 1 : 0) + (puus ? 2 : 0),
-          status: `网页 Cookie | __pus: ${pus ? "✅" : "⚠️"} | __puus: ${puus ? "✅" : "⚠️"}`,
         };
       },
     },

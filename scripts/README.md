@@ -20,7 +20,6 @@
 | [`ql_nodeseek.py`](./ql_nodeseek.py) | NodeSeek 每日签到与收益统计 | `0 5 0 * * *` | `NS_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NS_RANDOM` / `NS_STATS_DAYS` / `NS_PROXY` / `NS_RETRY` / `NS_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 | [`ql_deepflood.py`](./ql_deepflood.py) | DeepFlood 每日签到与收益统计 | `0 5 0 * * *` | `DF_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`DF_RANDOM` / `DF_STATS_DAYS` / `DF_PROXY` / `DF_RETRY` / `DF_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 | [`ql_naixi.py`](./ql_naixi.py) | 奶昔论坛每日签到 | `0 5 0 * * *` | `NAIXI_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NAIXI_UA` / `NAIXI_IMPERSONATE` / `NAIXI_PROXY` / `NAIXI_RETRY` / `NAIXI_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
-| [`ql_quark.py`](./ql_quark.py) | 夸克网盘每日签到 | `0 5 0 * * *` | `QUARK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`QUARK_PROXY` / `QUARK_RETRY` / `QUARK_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_aliyunpan.py`](./ql_aliyunpan.py) | 阿里云盘每日签到 | `0 5 0 * * *` | `ALIYUN_REFRESH_TOKEN`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`ALIYUN_STATE_FILE` / `ALIYUN_PROXY` / `ALIYUN_RETRY` / `ALIYUN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_baidunetdisk.py`](./ql_baidunetdisk.py) | 百度网盘每日签到与答题 | `0 5 0 * * *` | `BAIDU_NETDISK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`BAIDU_NETDISK_TASKS` / `BAIDU_NETDISK_PROXY` / `BAIDU_NETDISK_RETRY` / `BAIDU_NETDISK_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `0 5 0 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
@@ -80,9 +79,6 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 奶昔论坛
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_naixi.py
-
-# 夸克网盘
-ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_quark.py
 
 # 阿里云盘
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_aliyunpan.py
@@ -283,12 +279,6 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - 多账号支持青龙多条同名变量（`&` 拼接）、换行分隔，或 JSON 数组 `[{"cookie": "...", "ua": "...", "proxy": "..."}]`。
 - **`NAIXI_UA`** / **`NAIXI_IMPERSONATE`**（默认 `chrome136`，未安装 `curl_cffi` 时自动回退 `requests`）/ **`NAIXI_PROXY`** / **`NAIXI_RETRY`**（默认 `3`）/ **`NAIXI_NOTIFY_TITLE`**（可选）。
 
-### `ql_quark.py`
-
-- **`QUARK_COOKIE`**（必填，同时兼容 `QUARK_COOKIES`、`COOKIE_QUARK`）：
-  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**，或从浏览器 `pan.quark.cn` 复制完整 Cookie（需含 `__pus` 或 `__puus`）。
-- **`QUARK_PROXY`** / **`QUARK_RETRY`**（默认 `3`）/ **`QUARK_NOTIFY_TITLE`**（可选）。
-
 ### `ql_aliyunpan.py`
 
 - **`ALIYUN_REFRESH_TOKEN`**（必填，同时兼容 `ALIYUNPAN_TOKEN`、`ALIYUNPAN_REFRESH_TOKEN`、`ALIYUN_TOKEN`）：
@@ -343,7 +333,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 20 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**为账密自动登录，无需抓包）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 19 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**为账密自动登录，无需抓包）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -365,7 +355,6 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | NodeSeek | `NS_COOKIE` | Safari 登录打开 `https://www.nodeseek.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 | DeepFlood | `DF_COOKIE` | Safari 登录打开 `https://www.deepflood.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 | 奶昔论坛 | `NAIXI_COOKIE` | Safari 登录打开 `https://forum.naixi.net/k_misign-sign.html` 或首页（自动同步 Cookie + 匹配 UA） |
-| 夸克网盘 | `QUARK_COOKIE` | 夸克 App 进「网盘 → 签到/领容量」（自动抓 `kps/sign/vcode`），或 Safari 登录打开 `https://pan.quark.cn/`（自动抓网页 Cookie） |
 | 阿里云盘 | `ALIYUN_REFRESH_TOKEN` | Safari 打开 `https://www.alipan.com/` 退出后重新扫码/短信登录（或 App 退出重登 / 2 小时后自动刷新 token；网页也可直接控制台执行 `JSON.parse(localStorage.token).refresh_token` 获取） |
 | 百度网盘 | `BAIDU_NETDISK_COOKIE` | 打开百度网盘 App 进「我的 → 每日签到/成长值任务」，或 Safari 登录 `https://pan.baidu.com/wap/svip/growth/task` |
 | QQ 音乐 | `QQMUSIC_COOKIE` | 打开 QQ 音乐 App 进「我的 → 会员 → 每日签到」或「金币中心 → 每日签到」（自动附带 `refresh_key`） |

@@ -136,3 +136,7 @@ config.json
 node_modules
 
 .DS_Store
+
+# Standalone Qinglong script credential state files
+.ql_*_state.json
+.ql_*_state.json.tmp

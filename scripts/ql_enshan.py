@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('恩山无线论坛每日签到');
-cron: 25 8 * * *
+cron: 0 5 0 * * *
 
 独立版恩山无线论坛 (right.com.cn) 每日签到脚本 (适用于青龙面板 / 本地定时任务)
 

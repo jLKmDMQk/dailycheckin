@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('奶昔论坛每日签到');
-cron: 18 9 * * *
+cron: 0 5 0 * * *
 
 独立版奶昔论坛 (forum.naixi.net, Discuz! k_misign 插件) 每日签到脚本 (适用于青龙面板 / 本地定时任务)
 

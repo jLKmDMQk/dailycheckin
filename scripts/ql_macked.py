@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('MacKed 每日签到');
-cron: 5 9 * * *
+cron: 0 5 0 * * *
 
 独立版 MacKed (macked.app, WordPress Zibll 主题) 每日签到脚本 (适用于青龙面板 / 本地定时任务)
 

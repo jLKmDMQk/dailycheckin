@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('NGA每日签到');
-cron: 35 8 * * *
+cron: 0 5 0 * * *
 
 独立版 NGA 玩家社区 (ngabbs.com) 每日签到与任务脚本 (适用于青龙面板 / 本地定时任务)
 

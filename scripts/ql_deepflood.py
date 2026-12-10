@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('DeepFlood 每日签到');
-cron: 12 9 * * *
+cron: 0 5 0 * * *
 
 独立版 DeepFlood (deepflood.com) 每日签到与收益统计脚本 (适用于青龙面板 / 本地定时任务)
 

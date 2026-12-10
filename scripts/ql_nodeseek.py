@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('NodeSeek 每日签到');
-cron: 10 9 * * *
+cron: 0 5 0 * * *
 
 独立版 NodeSeek (nodeseek.com) 每日签到与收益统计脚本 (适用于青龙面板 / 本地定时任务)
 

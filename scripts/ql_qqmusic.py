@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('QQ音乐每日签到');
-cron: 34 8 * * *
+cron: 0 5 0 * * *
 
 独立版 QQ 音乐每日签到脚本 (适用于青龙面板 / 本地定时任务)
 支持 refresh_key 自动续期 musickey (并本地持久化, 只要每 3 天内跑一次即可长期免重抓)、

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('小米商城每日签到');
-cron: 28 8 * * *
+cron: 0 5 0 * * *
 
 独立版小米商城每日签到脚本 (适用于青龙面板 / 本地定时任务)
 每日自动完成米金签到 (infinite/do -> infinite/done), 并展示基础奖励、阶段奖励及连签进度。

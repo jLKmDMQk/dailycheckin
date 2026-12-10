@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('天翼云盘每日签到');
-cron: 32 8 * * *
+cron: 0 5 0 * * *
 
 独立版天翼云盘每日签到脚本 (适用于青龙面板 / 本地定时任务)
 采用 2026 新版 WAP OAuth2 RSA 账密自动登录流程 (内置纯 Python RSA 加密, 无需额外安装 rsa 库),

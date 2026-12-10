@@ -6,28 +6,28 @@
 
 | 脚本 | 站点 | 默认定时 | 环境变量 | 依赖 |
 | --- | --- | --- | --- | --- |
-| [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `15 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY` / `V2EX_RETRY` / `V2EX_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `20 8 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到 | `10 8 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日签到 | `25 8 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `30 8 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `35 8 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_52pojie.py`](./ql_52pojie.py) | 吾爱破解每日签到 | `40 8 * * *` | `POJIE_COOKIE`（必填，兼容 `WUAI_COOKIE`）、`POJIE_UA` / `POJIE_PROXY` / `POJIE_RETRY` / `POJIE_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `45 8 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `50 8 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_longfor.py`](./ql_longfor.py) | 龙湖双通道每日签到与抽奖（App + 小程序） | `15 9 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_TASKS` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_macked.py`](./ql_macked.py) | MacKed 每日签到 | `5 9 * * *` | `MACKED_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MACKED_UA` / `MACKED_PROXY` / `MACKED_RETRY` / `MACKED_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_nodeseek.py`](./ql_nodeseek.py) | NodeSeek 每日签到与收益统计 | `10 9 * * *` | `NS_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NS_RANDOM` / `NS_STATS_DAYS` / `NS_PROXY` / `NS_RETRY` / `NS_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
-| [`ql_deepflood.py`](./ql_deepflood.py) | DeepFlood 每日签到与收益统计 | `12 9 * * *` | `DF_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`DF_RANDOM` / `DF_STATS_DAYS` / `DF_PROXY` / `DF_RETRY` / `DF_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
-| [`ql_naixi.py`](./ql_naixi.py) | 奶昔论坛每日签到 | `18 9 * * *` | `NAIXI_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NAIXI_UA` / `NAIXI_IMPERSONATE` / `NAIXI_PROXY` / `NAIXI_RETRY` / `NAIXI_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
-| [`ql_quark.py`](./ql_quark.py) | 夸克网盘每日签到 | `22 8 * * *` | `QUARK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`QUARK_PROXY` / `QUARK_RETRY` / `QUARK_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_aliyunpan.py`](./ql_aliyunpan.py) | 阿里云盘每日签到 | `24 8 * * *` | `ALIYUN_REFRESH_TOKEN`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`ALIYUN_STATE_FILE` / `ALIYUN_PROXY` / `ALIYUN_RETRY` / `ALIYUN_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_baidunetdisk.py`](./ql_baidunetdisk.py) | 百度网盘每日签到与答题 | `26 8 * * *` | `BAIDU_NETDISK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`BAIDU_NETDISK_TASKS` / `BAIDU_NETDISK_PROXY` / `BAIDU_NETDISK_RETRY` / `BAIDU_NETDISK_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `28 8 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `30 8 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_cloud189.py`](./ql_cloud189.py) | 天翼云盘每日签到 | `32 8 * * *` | `CLOUD189_ACCOUNT`（必填，`手机号#密码`，免抓包；兼容 `TY_USERNAME` + `TY_PASSWORD`）、`CLOUD189_PROXY` / `CLOUD189_RETRY` / `CLOUD189_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `34 8 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_sgcc.py`](./ql_sgcc.py) | 网上国网每日签到 | `36 8 * * *` | `SGCC_ACCOUNT`（必填，`手机号#密码`，免抓包）、`SGCC_SMS`（首次新设备验证时填 6 位验证码）、`SGCC_STATE_FILE` / `SGCC_PROXY` / `SGCC_RETRY` / `SGCC_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `0 5 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY` / `V2EX_RETRY` / `V2EX_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `0 5 0 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到 | `0 5 0 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日签到 | `0 5 0 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `0 5 0 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `0 5 0 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_52pojie.py`](./ql_52pojie.py) | 吾爱破解每日签到 | `0 5 0 * * *` | `POJIE_COOKIE`（必填，兼容 `WUAI_COOKIE`）、`POJIE_UA` / `POJIE_PROXY` / `POJIE_RETRY` / `POJIE_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `0 5 0 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `0 5 0 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_longfor.py`](./ql_longfor.py) | 龙湖双通道每日签到与抽奖（App + 小程序） | `0 5 0 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_TASKS` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_macked.py`](./ql_macked.py) | MacKed 每日签到 | `0 5 0 * * *` | `MACKED_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MACKED_UA` / `MACKED_PROXY` / `MACKED_RETRY` / `MACKED_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_nodeseek.py`](./ql_nodeseek.py) | NodeSeek 每日签到与收益统计 | `0 5 0 * * *` | `NS_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NS_RANDOM` / `NS_STATS_DAYS` / `NS_PROXY` / `NS_RETRY` / `NS_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
+| [`ql_deepflood.py`](./ql_deepflood.py) | DeepFlood 每日签到与收益统计 | `0 5 0 * * *` | `DF_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`DF_RANDOM` / `DF_STATS_DAYS` / `DF_PROXY` / `DF_RETRY` / `DF_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
+| [`ql_naixi.py`](./ql_naixi.py) | 奶昔论坛每日签到 | `0 5 0 * * *` | `NAIXI_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NAIXI_UA` / `NAIXI_IMPERSONATE` / `NAIXI_PROXY` / `NAIXI_RETRY` / `NAIXI_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
+| [`ql_quark.py`](./ql_quark.py) | 夸克网盘每日签到 | `0 5 0 * * *` | `QUARK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`QUARK_PROXY` / `QUARK_RETRY` / `QUARK_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_aliyunpan.py`](./ql_aliyunpan.py) | 阿里云盘每日签到 | `0 5 0 * * *` | `ALIYUN_REFRESH_TOKEN`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`ALIYUN_STATE_FILE` / `ALIYUN_PROXY` / `ALIYUN_RETRY` / `ALIYUN_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_baidunetdisk.py`](./ql_baidunetdisk.py) | 百度网盘每日签到与答题 | `0 5 0 * * *` | `BAIDU_NETDISK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`BAIDU_NETDISK_TASKS` / `BAIDU_NETDISK_PROXY` / `BAIDU_NETDISK_RETRY` / `BAIDU_NETDISK_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `0 5 0 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_cloud189.py`](./ql_cloud189.py) | 天翼云盘每日签到 | `0 5 0 * * *` | `CLOUD189_ACCOUNT`（必填，`手机号#密码`，免抓包；兼容 `TY_USERNAME` + `TY_PASSWORD`）、`CLOUD189_PROXY` / `CLOUD189_RETRY` / `CLOUD189_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_sgcc.py`](./ql_sgcc.py) | 网上国网每日签到 | `0 5 0 * * *` | `SGCC_ACCOUNT`（必填，`手机号#密码`，免抓包）、`SGCC_SMS`（首次新设备验证时填 6 位验证码）、`SGCC_STATE_FILE` / `SGCC_PROXY` / `SGCC_RETRY` / `SGCC_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 

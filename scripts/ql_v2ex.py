@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('V2EX 每日签到');
-cron: 15 8 * * *
+cron: 0 5 8 * * *
 
 独立版 V2EX 每日签到脚本 (适用于青龙面板 / 本地定时任务)
 

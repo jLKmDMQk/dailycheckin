@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('哔哩哔哩每日签到');
-cron: 45 8 * * *
+cron: 0 5 0 * * *
 
 独立版哔哩哔哩 (bilibili.com) 每日签到与任务脚本 (适用于青龙面板 / 本地定时任务)
 

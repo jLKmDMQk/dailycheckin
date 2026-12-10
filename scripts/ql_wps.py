@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 new Env('WPS每日签到');
-cron: 50 8 * * *
+cron: 0 5 0 * * *
 
 独立版 WPS (wps.cn) 每日签到与福利任务脚本 (适用于青龙面板 / 本地定时任务)
 

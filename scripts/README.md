@@ -203,7 +203,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_longfor.py`
 
 - **`LONGFOR_COOKIE`**（必填，同时兼容 `LONGFOR_AUTH`、`LHTJ_COOKIE`）：
-  - 配合 [surge_longfor_cookie.js](./surge_longfor_cookie.js) 在龙湖 App 内点一次「日日签」（可选再点一次「幸运抽奖」），直接复制通知 / Surge 脚本日志输出的 JSON 粘贴填入：
+  - 配合 [surge_longfor_cookie.js](./surge_longfor_cookie.js) 在龙湖 App 内点一次「日日签」（可选再点一次「幸运抽奖」）：
+    - 在 Surge `argument` 配置 `ql_url`、`ql_client_id`、`ql_client_secret` 后可**自动写入/更新青龙环境变量**（无需手动复制粘贴）；
+    - 不配青龙参数也可点通知复制 JSON 手动填入：
     ```json
     [{"usertoken": "...", "dxrisk_token": "...", "dxrisk_source": "2", "user_agent": "...", "cookie": "..."}]
     ```

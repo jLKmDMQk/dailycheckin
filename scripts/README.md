@@ -15,7 +15,7 @@
 | [`ql_52pojie.py`](./ql_52pojie.py) | 吾爱破解每日签到 | `40 8 * * *` | `POJIE_COOKIE`（必填，兼容 `WUAI_COOKIE`）、`POJIE_UA` / `POJIE_PROXY` / `POJIE_RETRY` / `POJIE_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `45 8 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `50 8 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_longfor.py`](./ql_longfor.py) | 龙湖 App 每日签到与抽奖 | `15 9 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 抓包脚本](./surge_longfor_cookie.js)）、`LONGFOR_TASKS` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_longfor.py`](./ql_longfor.py) | 龙湖双通道每日签到与抽奖（App + 小程序） | `15 9 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_TASKS` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -205,15 +205,15 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_longfor.py`
 
 - **`LONGFOR_COOKIE`**（必填，同时兼容 `LONGFOR_AUTH`、`LHTJ_COOKIE`）：
-  - 配合 [surge_longfor_cookie.js](./surge_longfor_cookie.js) 在龙湖 App 内点一次「日日签」（可选再点一次「幸运抽奖」）：
-    - 在 Surge `argument` 配置 `ql_url`、`ql_client_id`、`ql_client_secret` 后可**自动写入/更新青龙环境变量**（无需手动复制粘贴）；
-    - 不配青龙参数也可点通知复制 JSON 手动填入：
+  - 配合 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule)（内置 [surge_longfor_cookie.js](./surge_longfor_cookie.js)）：
+    - 在**龙湖 App** 点一次「日日签」（可选再点「幸运抽奖」）抓取 `L0` 通道；
+    - 在**微信小程序「龙湖天街」**点一次「日日签」抓取 `C2` 通道，自动合并写入同一条青龙变量（只抓其中一个通道也可正常运行）：
     ```json
-    [{"usertoken": "...", "dxrisk_token": "...", "dxrisk_source": "2", "user_agent": "...", "cookie": "..."}]
+    [{"usertoken": "...", "dxrisk_token": "...", "mini": {"usertoken": "...", "channel": "C2", "dxrisk_token": "..."}}]
     ```
-- **`LONGFOR_TASKS`**（可选）：逗号分隔，默认 `sign,lottery`（`sign` 每日签到、`lottery` 每日幸运抽奖）。
-- **`LONGFOR_SIGN_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_COMPONENT_NO`**（可选）：活动换期时覆盖默认活动号 / 组件号。
-- **`LONGFOR_PROXY`** / **`LONGFOR_RETRY`** / **`LONGFOR_NOTIFY_TITLE`**（可选）：代理、网络重试次数（默认 `3`，遇到 `8040012/8040013/8040016/862101` 风控码绝不重试）、通知标题（默认 `龙湖App每日签到`）。
+- **`LONGFOR_TASKS`**（可选）：逗号分隔，默认 `sign,lottery,mini_sign`（`sign` App 每日签到、`lottery` App 幸运抽奖、`mini_sign` 微信小程序每日签到）。
+- **`LONGFOR_SIGN_ACTIVITY_NO`** / **`LONGFOR_MINI_SIGN_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_COMPONENT_NO`**（可选）：活动换期时覆盖默认活动号 / 组件号。
+- **`LONGFOR_PROXY`** / **`LONGFOR_RETRY`** / **`LONGFOR_NOTIFY_TITLE`**（可选）：代理、网络重试次数（默认 `3`，遇到 `8040012/8040013/8040016/862101` 风控码绝不重试）、通知标题（默认 `龙湖每日签到`）。
 
 ## 通知推送说明
 

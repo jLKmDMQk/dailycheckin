@@ -1,28 +1,31 @@
 #!/usr/bin/env python3
 """
-new Env('龙湖App每日签到');
+new Env('龙湖每日签到');
 cron: 15 9 * * *
 
-独立版龙湖 App (longfor.com, L0 通道) 每日签到与幸运抽奖脚本 (适用于青龙面板 / 本地定时任务)
+独立版龙湖双通道 (App L0 签到+抽奖 + 微信小程序 C2 签到) 脚本 (适用于青龙面板 / 本地定时任务)
 
 环境变量说明:
 1. LONGFOR_COOKIE (必填, 同时兼容 LONGFOR_AUTH / LHTJ_COOKIE / LONGFOR_COOKIES)
-   - 推荐使用配套 Surge 抓包脚本 scripts/surge_longfor_cookie.js 一键抓取并复制 JSON 填入:
-     [{"usertoken": "...", "dxrisk_token": "...", "dxrisk_source": "2", "user_agent": "...", "cookie": "..."}]
-   - 单账号也支持直接填单个 JSON 对象 {...}, 多账号填 JSON 数组 [{...}, {...}] 或多行 JSON
+   - 推荐使用配套 Surge 抓包模块 scripts/surge_ql_cookie.sgmodule:
+     在龙湖 App 点一次「日日签」抓 L0 通道、在微信小程序「龙湖天街」点一次「日日签」抓 C2 通道,
+     自动合并为单条 JSON 推送写入 LONGFOR_COOKIE:
+     [{"usertoken": "...", "dxrisk_token": "...", "mini": {"usertoken": "...", "channel": "C2", ...}}]
+   - 向下兼容仅抓 App (L0) 或仅抓小程序 (C2) 的单通道配置, 缺失的通道自动跳过
    - JSON 可选字段: name (备注), proxy (单账号代理), sign_activity_no, lottery_activity_no, lottery_component_no
 2. LONGFOR_TASKS (可选)
-   - 逗号分隔启用任务, 默认 sign,lottery
-   - sign: 龙湖 App「日日签」每日签到 (成长值 / 珑珠)
-   - lottery: 龙湖 App 每日幸运抽奖 (领次数 -> 查剩余次数 -> 循环抽奖)
-3. LONGFOR_SIGN_ACTIVITY_NO / LONGFOR_LOTTERY_ACTIVITY_NO / LONGFOR_LOTTERY_COMPONENT_NO (可选)
+   - 逗号分隔启用任务, 默认 sign,lottery,mini_sign
+   - sign: 龙湖 App (L0)「日日签」每日签到 (成长值 / 珑珠)
+   - lottery: 龙湖 App (L0) 每日幸运抽奖 (领次数 -> 查剩余次数 -> 循环抽奖)
+   - mini_sign: 龙湖天街微信小程序 (C2)「日日签」每日签到 (独立一份成长值 / 珑珠)
+3. LONGFOR_SIGN_ACTIVITY_NO / LONGFOR_MINI_SIGN_ACTIVITY_NO / LONGFOR_LOTTERY_ACTIVITY_NO / LONGFOR_LOTTERY_COMPONENT_NO (可选)
    - 活动换期时可通过环境变量覆盖默认活动号 / 组件号 (JSON 内字段优先)
 4. LONGFOR_PROXY (可选)
    - 全局默认代理, 例如 http://127.0.0.1:7890
 5. LONGFOR_RETRY (可选)
    - 仅对网络异常或 429/5xx 重试, 默认 3 次 (遇到 8040012/8040013/8040016/862101 风控码绝不重试)
 6. LONGFOR_NOTIFY_TITLE (可选)
-   - 推送通知标题, 默认为「龙湖App每日签到」
+   - 推送通知标题, 默认为「龙湖每日签到」
 """
 
 import importlib
@@ -134,14 +137,19 @@ class LongforCheckIn:
     SIGN_GAIA_KEY = "c06753f1-3e68-437d-b592-b94656ea5517"
     LOTTERY_GAIA_KEY = "2f9e3889-91d9-4684-8ff5-24d881438eaf"
     DEFAULT_SIGN_ACTIVITY_NO = "11111111111736501868255956070000"
+    DEFAULT_MINI_SIGN_ACTIVITY_NO = "11111111111686241863606037740000"
     DEFAULT_LOTTERY_ACTIVITY_NO = "AP26A052Q8CDQZMJ"
     DEFAULT_LOTTERY_COMPONENT_NO = "C311908N01I94VR9"
 
     DEFAULT_UA = (
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
     )
-    DEFAULT_TASKS = ("sign", "lottery")
-    VALID_TASKS = ("sign", "lottery")
+    DEFAULT_MINI_UA = (
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
+        "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.56(0x18003830) NetType/WIFI Language/zh_CN"
+    )
+    DEFAULT_TASKS = ("sign", "lottery", "mini_sign")
+    VALID_TASKS = ("sign", "lottery", "mini_sign")
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     RISK_CODES = ("8040012", "8040013", "8040016", "862101")
     AUTH_CODES = ("801007", "822001")
@@ -176,16 +184,21 @@ class LongforCheckIn:
             or os.getenv("LONGFOR_LOTTERY_COMPONENT_NO")
             or self.DEFAULT_LOTTERY_COMPONENT_NO
         ).strip()
+        self.mini = self.auth.get("mini") if isinstance(self.auth.get("mini"), dict) else {}
         self.tasks = self._normalize_tasks(tasks)
         self.proxy = str(proxy or "").strip()
         self.max_retries = max(0, int(max_retries))
 
-        self.session = requests.Session()
-        raw_cookie = str(self.auth.get("cookie") or "").strip()
+        self.session = self._build_session(str(self.auth.get("cookie") or ""))
+        self.mini_session = self._build_session(str(self.mini.get("cookie") or ""))
+
+    def _build_session(self, raw_cookie):
+        session = requests.Session()
         for ck_k, ck_v in self.parse_cookie(raw_cookie).items():
-            self.session.cookies.set(ck_k, ck_v, domain=".longfor.com")
+            session.cookies.set(ck_k, ck_v, domain=".longfor.com")
         if self.proxy:
-            self.session.proxies.update({"http": self.proxy, "https": self.proxy})
+            session.proxies.update({"http": self.proxy, "https": self.proxy})
+        return session
 
     @staticmethod
     def parse_cookie(cookie_str):
@@ -275,6 +288,37 @@ class LongforCheckIn:
             "User-Agent": self.user_agent,
         }
 
+    def _mini_sign_headers(self):
+        mini_ut = str(self.mini.get("usertoken") or self.mini.get("x-lf-usertoken") or "").strip()
+        mini_tok = str(self.mini.get("token") or mini_ut).strip()
+        headers = {
+            "x-lf-usertoken": mini_ut,
+            "token": mini_tok,
+            "x-gaia-api-key": str(
+                self.mini.get("gaia_api_key") or self.mini.get("x-gaia-api-key") or self.SIGN_GAIA_KEY
+            ).strip(),
+            "x-lf-channel": str(self.mini.get("channel") or self.mini.get("x-lf-channel") or "C2").strip(),
+            "x-lf-dxrisk-source": str(
+                self.mini.get("dxrisk_source") or self.mini.get("x-lf-dxrisk-source") or "5"
+            ).strip(),
+            "x-lf-dxrisk-token": str(self.mini.get("dxrisk_token") or self.mini.get("x-lf-dxrisk-token") or "").strip(),
+            "x-lf-dxrisk-captcha-token": str(
+                self.mini.get("dxrisk_captcha_token") or self.mini.get("x-lf-dxrisk-captcha-token") or "undefined"
+            ).strip(),
+            "Content-Type": "application/json;charset=UTF-8",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh-Hans;q=0.9",
+            "Origin": str(self.mini.get("origin") or "https://longzhu.longfor.com").strip(),
+            "Referer": str(self.mini.get("referer") or "https://longzhu.longfor.com/").strip(),
+            "User-Agent": str(
+                self.mini.get("user_agent") or self.mini.get("user-agent") or self.DEFAULT_MINI_UA
+            ).strip(),
+        }
+        bu_code = str(self.mini.get("bu_code") or self.mini.get("x-lf-bu-code") or "").strip()
+        if bu_code:
+            headers["x-lf-bu-code"] = bu_code
+        return headers
+
     def _lottery_headers(self, with_risk=True):
         headers = {
             "authtoken": self.usertoken,
@@ -293,7 +337,8 @@ class LongforCheckIn:
             headers["x-lf-dxrisk-token"] = self.dxrisk_token
         return headers
 
-    def _request_json(self, method, url, **kwargs):
+    def _request_json(self, method, url, *, session=None, **kwargs):
+        sess = session or self.session
         kwargs.setdefault("timeout", self.TIMEOUT)
         kwargs.setdefault("verify", resolve_tls_verify("LONGFOR_INSECURE_TLS"))
         kwargs.setdefault("allow_redirects", False)
@@ -305,7 +350,7 @@ class LongforCheckIn:
         last_exc = None
         for attempt in range(self.max_retries + 1):
             try:
-                resp = self.session.request(method, url, **kwargs)
+                resp = sess.request(method, url, **kwargs)
                 if resp.status_code in self.RETRY_STATUS_CODES and attempt < self.max_retries:
                     delay = 2 ** (attempt + 1)
                     retry_after = resp.headers.get("Retry-After", "")
@@ -314,7 +359,7 @@ class LongforCheckIn:
                     print(
                         f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} HTTP {resp.status_code}，{delay}s 后重试"
                     )
-                    self.session.close()
+                    sess.close()
                     time.sleep(delay)
                     continue
                 try:
@@ -332,19 +377,13 @@ class LongforCheckIn:
                         f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} "
                         f"{self._format_error(exc)}，{delay}s 后重试"
                     )
-                    self.session.close()
+                    sess.close()
                     time.sleep(delay)
                     continue
                 return None, self._format_error(exc, self.max_retries)
         return None, self._format_error(last_exc, self.max_retries)
 
-    def do_sign(self):
-        data, err = self._request_json(
-            "POST",
-            self.CLOCK_URL,
-            headers=self._sign_headers(),
-            json={"activity_no": self.sign_activity_no},
-        )
+    def _parse_clock_response(self, data, err, channel_label):
         if err:
             return "error", f"请求失败 ({err})"
 
@@ -363,12 +402,39 @@ class LongforCheckIn:
             detail = " / ".join(parts) if parts else "已到账"
             return "ok", f"签到成功 ({detail})"
         if self._is_auth_error(data):
-            return "auth", f"登录已失效，请重新用 Surge 抓包更新 ({msg or code})"
+            return "auth", f"登录已失效，请重新在{channel_label}用 Surge 抓包 ({msg or code})"
         if self._is_risk_error(data):
-            return "risk", f"触发顶象风控 [{code}]，请暂停脚本并去龙湖 App 手动签到后重抓"
+            return "risk", f"触发顶象风控 [{code}]，请暂停脚本并去{channel_label}手动签到后重抓"
         if any(kw in msg for kw in self.ALREADY_SIGNED_KEYWORDS):
             return "ok", f"今日已签到 ({msg})"
         return "fail", f"失败 ([{code}] {msg or '未知错误'})"
+
+    def do_sign(self):
+        data, err = self._request_json(
+            "POST",
+            self.CLOCK_URL,
+            headers=self._sign_headers(),
+            json={"activity_no": self.sign_activity_no},
+        )
+        return self._parse_clock_response(data, err, "龙湖 App")
+
+    def do_mini_sign(self):
+        mini_ut = str(self.mini.get("usertoken") or self.mini.get("x-lf-usertoken") or "").strip()
+        if not mini_ut:
+            return "skip", "未抓取小程序 (C2) 凭据，跳过"
+        mini_act = str(
+            self.mini.get("sign_activity_no")
+            or os.getenv("LONGFOR_MINI_SIGN_ACTIVITY_NO")
+            or self.DEFAULT_MINI_SIGN_ACTIVITY_NO
+        ).strip()
+        data, err = self._request_json(
+            "POST",
+            self.CLOCK_URL,
+            session=self.mini_session,
+            headers=self._mini_sign_headers(),
+            json={"activity_no": mini_act},
+        )
+        return self._parse_clock_response(data, err, "微信小程序")
 
     def _get_lottery_chance(self):
         data, err = self._request_json(
@@ -446,24 +512,36 @@ class LongforCheckIn:
         return outcome
 
     def run(self):
-        if not self.usertoken:
-            return "签到失败: 缺少 usertoken，请使用 Surge 抓包脚本获取完整 JSON 填入 LONGFOR_COOKIE"
+        has_app = bool(self.usertoken)
+        has_mini = bool(str(self.mini.get("usertoken") or self.mini.get("x-lf-usertoken") or "").strip())
+        if not has_app and not has_mini:
+            return "签到失败: 缺少 App(L0) 和小程序(C2) 凭据，请使用 Surge 抓包模块获取并写入 LONGFOR_COOKIE"
 
         rows = []
         if self.name:
             rows.append(("账号备注", self.name))
-        if not self.dxrisk_token:
-            rows.append(("风控提示", "未提供 dxrisk_token，若提示 8040012/8040013 请重新完整抓包"))
 
+        app_blocked = False
         if "sign" in self.tasks:
-            status, sign_msg = self.do_sign()
-            rows.append(("每日签到", sign_msg))
-            if status in ("auth", "risk"):
-                return "\n".join(f"{name}: {value}" for name, value in rows)
+            if has_app:
+                status, sign_msg = self.do_sign()
+                rows.append(("App签到(L0)", sign_msg))
+                app_blocked = status in ("auth", "risk")
+            else:
+                rows.append(("App签到(L0)", "未抓取 App(L0) 凭据，跳过"))
 
-        if "lottery" in self.tasks:
+        if "lottery" in self.tasks and has_app and not app_blocked:
             time.sleep(1)
-            rows.append(("幸运抽奖", self.do_lottery()))
+            rows.append(("App幸运抽奖", self.do_lottery()))
+
+        if "mini_sign" in self.tasks:
+            if has_mini:
+                if has_app:
+                    time.sleep(1)
+                _, mini_msg = self.do_mini_sign()
+                rows.append(("小程序签到(C2)", mini_msg))
+            elif not has_app:
+                rows.append(("小程序签到(C2)", "未抓取小程序(C2) 凭据，跳过"))
 
         return "\n".join(f"{name}: {value}" for name, value in rows)
 
@@ -559,7 +637,7 @@ def main():
         results.append(block)
 
     content = "\n\n".join(results)
-    title = os.getenv("LONGFOR_NOTIFY_TITLE", "龙湖App每日签到").strip() or "龙湖App每日签到"
+    title = os.getenv("LONGFOR_NOTIFY_TITLE", "龙湖每日签到").strip() or "龙湖每日签到"
     send_notification(title, content)
 
 

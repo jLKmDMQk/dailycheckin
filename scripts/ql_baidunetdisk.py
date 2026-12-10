@@ -141,7 +141,19 @@ class BaiduNetdiskCheckIn:
     ANSWER_URL = "https://pan.baidu.com/act/v2/membergrowv2/answerquestion"
     USER_INFO_URL = "https://pan.baidu.com/rest/2.0/membership/user"
     DEFAULT_UA = (
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+        "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    )
+    LEVEL_THRESHOLDS = (
+        (2, 1000),
+        (3, 3000),
+        (4, 7000),
+        (5, 15000),
+        (6, 27000),
+        (7, 43000),
+        (8, 56000),
+        (9, 68000),
+        (10, 100000),
     )
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     AUTH_ERRNOS = (-6, 6, -2, 2, 110)
@@ -269,6 +281,23 @@ class BaiduNetdiskCheckIn:
         msg = " ".join(str(data.get(k) or "") for k in ("error_msg", "show_msg", "errmsg", "msg")).lower()
         return any(kw in msg for kw in cls.AUTH_KEYWORDS)
 
+    @staticmethod
+    def _find_value(root, key):
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                if key in node and node[key] not in (None, ""):
+                    return node[key]
+                for v in node.values():
+                    if isinstance(v, (dict, list)):
+                        stack.append(v)
+            elif isinstance(node, list):
+                for item in reversed(node):
+                    if isinstance(item, (dict, list)):
+                        stack.append(item)
+        return None
+
     def _do_sign(self):
         resp, err = self._request(
             "GET",
@@ -293,9 +322,14 @@ class BaiduNetdiskCheckIn:
             return (f"签到成功 (+{pts} 成长值)" if pts > 0 else "今日已签到"), False
 
         err_msg = str(data.get("error_msg") or data.get("errmsg") or "").strip()
-        if any(kw in err_msg for kw in ("已签到", "重复", "already")):
-            return f"今日已签到 ({err_msg})", False
-        return f"签到失败 ({err_msg or data.get('error_code') or '未知错误'})", False
+        err_lower = err_msg.lower()
+        if "signin not allow" in err_lower:
+            msg = "今日已签到 (或当前账号暂不可签到)"
+        elif any(kw in err_lower for kw in ("已签到", "重复", "already")):
+            msg = f"今日已签到 ({err_msg})"
+        else:
+            msg = f"签到失败 ({err_msg or data.get('error_code') or '未知错误'})"
+        return msg, False
 
     def _submit_daily_answer(self, ask_id, answer):
         ans_resp, ans_err = self._request(
@@ -339,9 +373,8 @@ class BaiduNetdiskCheckIn:
         if self._is_auth_failed(resp.status_code, data):
             return "Cookie 已失效，请重新获取", True
 
-        q_data = data.get("data") if isinstance(data.get("data"), dict) else {}
-        ask_id = q_data.get("ask_id")
-        answer = q_data.get("answer")
+        ask_id = self._find_value(data, "ask_id")
+        answer = self._find_value(data, "answer")
         if not ask_id or answer in (None, ""):
             msg = str(data.get("show_msg") or data.get("errmsg") or "").strip()
             return msg or "今日暂无可答题目或已完成", False
@@ -361,24 +394,24 @@ class BaiduNetdiskCheckIn:
             return None
         if self._is_auth_failed(resp.status_code, data):
             return None
-        user_info = data.get("user_info") if isinstance(data.get("user_info"), dict) else {}
-        level = user_info.get("current_level")
-        value = user_info.get("current_value")
+
+        level = self._find_value(data, "current_level")
+        value = self._find_value(data, "current_value")
         if level is None and value is None:
             return None
 
-        level_text = f"SVIP V{level}" if level is not None else ""
-        val_text = f"成长值 {value}" if value is not None else ""
+        level_int = int(level) if level is not None else None
+        value_int = int(value) if value is not None else None
+        level_text = f"SVIP{level_int}" if level_int is not None else ""
+        val_text = f"成长值 {value_int}" if value_int is not None else ""
 
         next_gap = ""
-        level_info = data.get("level_info")
-        if isinstance(level_info, list) and level is not None and value is not None:
-            for item in level_info:
-                if isinstance(item, dict) and item.get("level") == int(level) + 1:
-                    need = item.get("start_value")
-                    if need is not None and int(need) > int(value):
-                        next_gap = f"距 V{int(level) + 1} 还差 {int(need) - int(value)}"
-                    break
+        if level_int is not None and value_int is not None:
+            target = dict(self.LEVEL_THRESHOLDS).get(level_int + 1)
+            if target is not None and target > value_int:
+                next_gap = f"距 SVIP{level_int + 1} 还差 {target - value_int}"
+            elif level_int >= 10:
+                next_gap = "已满级"
         parts = [p for p in (level_text, val_text, next_gap) if p]
         return " | ".join(parts)
 

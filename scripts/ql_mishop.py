@@ -143,9 +143,7 @@ class MiShopCheckIn:
     DEFAULT_ACT_ID = "6706c0695404a23dfb5b2cab"
     DEFAULT_TASK_ID = "6706c0695243011f230d465d"
     TASK_TYPE = 110
-    DEFAULT_UA = (
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
-    )
+    DEFAULT_UA = "MiShop/2604270937 CFNetwork/3860.200.71 Darwin/25.1.0"
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     AUTH_KEYWORDS = ("未登录", "请登录", "登录失效", "登录过期", "重新登录", "unauthorized", "token")
     ALREADY_KEYWORDS = ("已签到", "已完成", "重复", "上限", "已经参加", "次数已用完")
@@ -295,14 +293,17 @@ class MiShopCheckIn:
         for award in award_list:
             if not isinstance(award, dict):
                 continue
-            name = str(award.get("awardName") or award.get("name") or "").strip()
-            count = award.get("awardCount") or award.get("count") or award.get("num")
-            if name and count not in (None, "", 0, "0"):
-                items.append(f"{name} x{count}")
+            name = str(award.get("awardName") or award.get("customAwardName") or award.get("name") or "").strip()
+            val = award.get("awardValue")
+            if val in (None, ""):
+                val = award.get("awardCount") or award.get("count") or award.get("num")
+            prefix = "阶段奖 " if award.get("conditionType") == 4 else ""
+            if name and val not in (None, "", 0, "0"):
+                items.append(f"{prefix}+{val} {name}")
             elif name:
-                items.append(name)
-            elif count not in (None, "", 0, "0"):
-                items.append(f"+{count}")
+                items.append(f"{prefix}{name}")
+            elif val not in (None, "", 0, "0"):
+                items.append(f"{prefix}+{val}")
         return "、".join(items)
 
     def _call_mtop(self, url, payload_obj):
@@ -318,7 +319,7 @@ class MiShopCheckIn:
     def _finish_task(self, task_token, rows):
         done_res, done_err, done_status = self._call_mtop(
             self.DONE_URL,
-            {"actId": self.act_id, "taskId": self.task_id, "taskToken": task_token},
+            {"taskToken": task_token, "actId": self.act_id, "taskType": self.TASK_TYPE},
         )
         if done_err or not isinstance(done_res, dict):
             rows.append(("签到结果", f"领奖请求失败 ({done_err or '响应异常'})"))
@@ -327,12 +328,15 @@ class MiShopCheckIn:
             rows.append(("签到结果", "Cookie 已失效，请重新抓取"))
             return
 
-        done_msg = str(done_res.get("message") or done_res.get("desc") or "").strip()
+        done_msg = str(done_res.get("message") or done_res.get("msg") or done_res.get("desc") or "").strip()
         done_data = done_res.get("data") if isinstance(done_res.get("data"), dict) else {}
         if done_res.get("code") == 0 or done_data.get("awardList"):
             awards = self._format_awards(done_data.get("awardList"))
             rows.append(("签到结果", f"签到成功{f' ({awards})' if awards else ''}"))
-            series = done_data.get("doneInSeriesCount")
+            task_info = done_data.get("taskInfo") if isinstance(done_data.get("taskInfo"), dict) else {}
+            series = task_info.get("doneInSeriesCount")
+            if series in (None, ""):
+                series = done_data.get("doneInSeriesCount")
             if series not in (None, ""):
                 rows.append(("连续签到", f"{series} 天"))
         elif any(kw in done_msg for kw in self.ALREADY_KEYWORDS):
@@ -354,14 +358,14 @@ class MiShopCheckIn:
 
         do_res, do_err, do_status = self._call_mtop(
             self.DO_URL,
-            {"actId": self.act_id, "taskId": self.task_id, "taskType": self.TASK_TYPE},
+            {"taskId": self.task_id, "actId": self.act_id},
         )
         if do_err or not isinstance(do_res, dict):
             rows.append(("签到结果", f"请求失败 ({do_err or '响应异常'})"))
         elif self._is_auth_failed(do_status, do_res):
             rows.append(("签到结果", "Cookie 已失效，请重新打开小米商城签到页抓包"))
         else:
-            do_msg = str(do_res.get("message") or do_res.get("desc") or "").strip()
+            do_msg = str(do_res.get("message") or do_res.get("msg") or do_res.get("desc") or "").strip()
             do_data = do_res.get("data") if isinstance(do_res.get("data"), dict) else {}
             task_token = str(do_data.get("taskToken") or "").strip()
             if task_token:

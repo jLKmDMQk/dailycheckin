@@ -7,7 +7,7 @@
 | 脚本 | 站点 | 默认定时 | 环境变量 | 依赖 |
 | --- | --- | --- | --- | --- |
 | [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `0 5 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY` / `V2EX_RETRY` / `V2EX_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `0 5 0 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RED_NOS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `0 5 0 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到 | `0 5 0 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日签到 | `0 5 0 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `0 5 0 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
@@ -122,13 +122,11 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
     [{"cookie": "P00001=...; P00002=...; P00003=...", "proxy": "http://127.0.0.1:7890"}]
     ```
 - **`IQIYI_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
-- **`IQIYI_TASKS`**（可选）：按需开启任务（逗号分隔），默认启用全部有效任务 `lottery,shake,platinum,redpacket`：
+- **`IQIYI_TASKS`**（可选）：按需开启任务（逗号分隔），默认启用全部有效任务 `lottery,shake,platinum`：
   - `lottery`：常规会员抽奖（识别 `Q00702` 今日次数用完，缺少 `P00003` 时自动通过 Passport 接口补全）
   - `shake`：每天摇一摇（已更新现网有效活动码，先查剩余免费次数，严格仅执行免费单抽 `lotteryType=0`，不扣积分）
   - `platinum`：白金抽奖（自动领次数 + 查询实际剩余次数后抽奖）
-  - `redpacket`：V5+ 每月等级权益红包（纯官方接口发包 + 自领 / 多账号本地互领，无第三方助力池；低于 V5 且无待领红包码时自动跳过）
   - 注：已官方下线的 `sign`（自然月签到）、`score`（网页积分签到）、`v7`（V7 升级星钻）已移除，旧配置若仍包含这些任务名会自动忽略不报错。
-- **`IQIYI_RED_NOS`**（可选）：逗号或换行分隔的额外等级权益红包码，配合 `redpacket` 任务领取。
 - **`IQIYI_SHAKE_ACT_CODE`** / **`IQIYI_SHAKE_TIMES_ACT_CODE`** / **`IQIYI_PLATINUM_ACT_CODE`**（可选）：活动换期时覆盖默认的摇一摇或白金抽奖 `actCode`。
 - **`IQIYI_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`IQIYI_NOTIFY_TITLE`**（可选）：通知标题，默认为 `爱奇艺每日签到`。

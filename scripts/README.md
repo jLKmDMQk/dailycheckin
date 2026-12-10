@@ -124,6 +124,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_tuhu.py`
 
 - **`TUHU_TOKEN`**（必填，同时兼容 `TUHU_COOKIE`、`TUHU_TOKENS`）：
+  - 推荐使用配套 [surge_tuhu_cookie.js](./surge_tuhu_cookie.js) 抓包并**自动写入青龙**（在 Surge `argument` 配置 `ql_url`、`ql_client_id`、`ql_client_secret`）；
   - 单账号：从途虎养车 APP 或微信小程序抓包复制请求头 `Authorization`（带或不带 `Bearer ` 前缀均可）；
   - 多账号：添加多条同名 `TUHU_TOKEN`（自动用 `&` 拼接）、换行分隔，或填写 JSON 数组：
     ```json
@@ -154,6 +155,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_52pojie.py`
 
 - **`POJIE_COOKIE`**（必填，同时兼容 `WUAI_COOKIE`、`POJIE_COOKIES`）：
+  - 推荐使用配套 [surge_52pojie_cookie.js](./surge_52pojie_cookie.js) 抓包并**自动写入青龙**（同时采集完整 `HttpOnly` Cookie 与匹配 `User-Agent`，避免网宿 WZWS 校验不一致）；
   - 单账号：登录 [吾爱破解](https://www.52pojie.cn/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（需含 `*_auth=`，建议保留浏览器验证后的 `wzws_cid`）；
   - 多账号：添加多条同名 `POJIE_COOKIE`、换行分隔，或填写 JSON 数组：
     ```json

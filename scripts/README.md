@@ -330,8 +330,8 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - **分开填**：`CLOUD189_USERNAME` + `CLOUD189_PASSWORD`（或兼容 `TY_USERNAME` + `TY_PASSWORD`）；
   - **JSON 数组**：`CLOUD189_ACCOUNT` 填 `[{"username": "13800138000", "password": "My#&Password!", "name": "主号"}]`；
   - **快捷格式**：`CLOUD189_ACCOUNT` 填 `手机号#密码`（多账号换行或青龙多条同名变量自动区分，不会误切密码里的 `#` 和 `&`）；
-  - 若账密登录提示 `设备ID不存在，需要二次设备校验`，改用方式一抓包即可免关设备锁，或登录天翼账号中心 [e.dlife.cn/user/index.do](https://e.dlife.cn/user/index.do) → **账号安全** → 关闭「设备锁」（账密登录成功一次后会缓存 `refreshToken`，之后即使重新开启设备锁也可自动续期）。
-- **`CLOUD189_STATE_FILE`** / **`CLOUD189_DEVICE_ID`** / **`CLOUD189_PROXY`** / **`CLOUD189_RETRY`**（默认 `3`）/ **`CLOUD189_NOTIFY_TITLE`**（可选）。
+  - **首次新设备校验（免关设备锁）**：若账密登录触发 `-133`（`设备ID不存在，需要二次设备校验`），脚本会自动向绑定手机发送短信验证码；5 分钟内将收到的 6 位验证码填入 **`CLOUD189_SMS`** 再运行一次即可完成信任认证并保存 `DEVICEID` + `refreshToken` 到 `.ql_cloud189_state.json`（权限 `600`），之后删除 `CLOUD189_SMS` 即可长期免验证续期。
+- **`CLOUD189_SMS`** / **`CLOUD189_STATE_FILE`** / **`CLOUD189_DEVICE_ID`** / **`CLOUD189_PROXY`** / **`CLOUD189_RETRY`**（默认 `3`）/ **`CLOUD189_NOTIFY_TITLE`**（可选）。
 
 ### `ql_qqmusic.py`
 

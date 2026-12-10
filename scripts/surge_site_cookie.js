@@ -882,6 +882,7 @@
           extractXmlTag(respBody, "refreshToken") ||
           ""
         ).trim();
+        const curAppId = (isOAuthSessionUrl ? q.appId || q.clientId || "" : "").trim();
 
         if (
           !curSson &&
@@ -903,6 +904,7 @@
         const accessToken = curAccessToken || cached.accessToken || "";
         const apiAccessToken = curApiAccessToken || cached.apiAccessToken || "";
         const refreshToken = curRefreshToken || cached.refreshToken || "";
+        const appId = curAppId || cached.appId || "";
         const webCookie = curLoginUser && cookie ? cookie : cached.cookie || "";
 
         const entry = {};
@@ -914,6 +916,7 @@
         if (accessToken) entry.accessToken = accessToken;
         if (apiAccessToken) entry.apiAccessToken = apiAccessToken;
         if (refreshToken) entry.refreshToken = refreshToken;
+        if (appId) entry.appId = appId;
 
         $persistentStore.write(JSON.stringify(entry), cacheKey);
 

@@ -33,6 +33,9 @@
   const headers = $request.headers || {};
   const url = $request.url;
   const body = typeof $request.body === "string" ? $request.body : "";
+  const hasResponse = typeof $response !== "undefined" && Boolean($response);
+  const respStatus = hasResponse && typeof $response.status === "number" ? $response.status : 0;
+  const respBody = hasResponse && typeof $response.body === "string" ? $response.body : "";
 
   function pickHeader(name) {
     const target = name.toLowerCase();
@@ -106,6 +109,56 @@
     return "";
   }
 
+  function stripAmpersandCookies(cookieStr) {
+    if (!cookieStr || !cookieStr.includes("&")) return cookieStr;
+    return cookieStr
+      .split(";")
+      .map((s) => s.trim())
+      .filter((s) => s && !s.includes("&"))
+      .join("; ");
+  }
+
+  function extractV2exUsername(html, pageUrl) {
+    if (!html) return "";
+    const lower = html.toLowerCase();
+    const badMarkers = [
+      "你要查看的页面需要先登录",
+      "you need to sign in first",
+      "两步验证",
+      "two-step verification",
+      "_cf_chl_opt",
+      "cf-turnstile",
+      "verifying you are human",
+    ];
+    if (badMarkers.some((m) => lower.includes(m))) {
+      return null; // 明确为未登录/风控页
+    }
+
+    const patterns = [
+      /<a\s+href=["']\/member\/([A-Za-z0-9_-]+)["'][^>]*class=["'][^"']*\btop\b/i,
+      /<a\s+class=["'][^"']*\btop\b[^"']*["'][^>]*href=["']\/member\/([A-Za-z0-9_-]+)["']/i,
+      /<a\s+href=["']\/member\/([A-Za-z0-9_-]+)["'][^>]*class=["'][^"']*\bmenu-item\b/i,
+      /<a\s+class=["'][^"']*\bmenu-item\b[^"']*["'][^>]*href=["']\/member\/([A-Za-z0-9_-]+)["']/i,
+      /<span\s+class=["']bigger["']>\s*<a\s+href=["']\/member\/([A-Za-z0-9_-]+)["']/i,
+    ];
+    for (const re of patterns) {
+      const m = html.match(re);
+      if (m && m[1]) return m[1].trim();
+    }
+
+    const topBlock = html.match(/id=["'](?:Top|menu-body)["'][\s\S]{0,2000}/i);
+    if (topBlock) {
+      const m = topBlock[0].match(/href=["']\/member\/([A-Za-z0-9_-]+)["']/i);
+      if (m && m[1]) return m[1].trim();
+    }
+
+    if (/\/(mission\/daily|balance|settings|notifications)(\/|\?|$)/i.test(pageUrl)) {
+      const m = html.match(/href=["']\/member\/([A-Za-z0-9_-]+)["']/i);
+      if (m && m[1]) return m[1].trim();
+    }
+    return "";
+  }
+
   function parseBodyField(rawBody, fieldName) {
     if (!rawBody) return "";
     // 1. multipart/form-data: Content-Disposition: form-data; name="fieldName"\r\n\r\nVALUE\r\n--
@@ -151,18 +204,19 @@
     });
   }
 
-  async function syncToQinglong(cfg, defaultEnvName, defaultRemarks, envValue) {
+  async function syncToQinglong(cfg, defaultEnvName, defaultRemarks, envValue, dynamicRemarks) {
     const baseUrl = String(cfg.ql_url || "").trim().replace(/\/+$/, "");
     const clientId = String(cfg.ql_client_id || "").trim();
     const clientSecret = String(cfg.ql_client_secret || "").trim();
     const envName = String(cfg.env_name || defaultEnvName).trim() || defaultEnvName;
-    const remarks = String(cfg.remarks || defaultRemarks).trim();
+    const remarks = String(cfg.remarks || dynamicRemarks || defaultRemarks).trim();
+    const strictRemarks = Boolean(cfg.remarks || dynamicRemarks);
 
     if (!baseUrl || !clientId || !clientSecret) {
-      return { synced: false, skipped: true, envName, msg: "未配置青龙 API 参数" };
+      return { synced: false, skipped: true, envName, remarks, msg: "未配置青龙 API 参数" };
     }
     if (!/^https?:\/\//i.test(baseUrl)) {
-      return { synced: false, skipped: false, envName, msg: "ql_url 必须以 http:// 或 https:// 开头" };
+      return { synced: false, skipped: false, envName, remarks, msg: "ql_url 必须以 http:// 或 https:// 开头" };
     }
 
     const tokenUrl =
@@ -172,7 +226,7 @@
     const token = tokenRes.json && tokenRes.json.data && tokenRes.json.data.token;
     if (!token) {
       const errMsg = (tokenRes.json && tokenRes.json.message) || `HTTP ${tokenRes.status}`;
-      return { synced: false, skipped: false, envName, msg: `青龙鉴权失败 (${errMsg})` };
+      return { synced: false, skipped: false, envName, remarks, msg: `青龙鉴权失败 (${errMsg})` };
     }
 
     const authHeaders = {
@@ -184,13 +238,15 @@
     const listRes = await httpRequest("get", { url: listUrl, headers: authHeaders, timeout: 10 });
     if (!listRes.json || listRes.json.code !== 200 || !Array.isArray(listRes.json.data)) {
       const errMsg = (listRes.json && listRes.json.message) || `HTTP ${listRes.status}`;
-      return { synced: false, skipped: false, envName, msg: `查询青龙变量失败 (${errMsg})` };
+      return { synced: false, skipped: false, envName, remarks, msg: `查询青龙变量失败 (${errMsg})` };
     }
 
     const sameName = listRes.json.data.filter((item) => item && item.name === envName);
     let target = null;
-    if (cfg.remarks) {
-      target = sameName.find((item) => String(item.remarks || "").trim() === remarks) || null;
+    if (strictRemarks) {
+      const targetLower = remarks.toLowerCase();
+      target =
+        sameName.find((item) => String(item.remarks || "").trim().toLowerCase() === targetLower) || null;
     } else if (sameName.length > 0) {
       target = sameName[0];
     }
@@ -212,7 +268,7 @@
       });
       if (!putRes.json || putRes.json.code !== 200) {
         const errMsg = (putRes.json && putRes.json.message) || `HTTP ${putRes.status}`;
-        return { synced: false, skipped: false, envName, msg: `更新青龙变量失败 (${errMsg})` };
+        return { synced: false, skipped: false, envName, remarks, msg: `更新青龙变量失败 (${errMsg})` };
       }
       if (target.status === 1 && targetId !== undefined) {
         try {
@@ -226,7 +282,7 @@
           // 启用失败不影响已更新的变量值
         }
       }
-      return { synced: true, skipped: false, envName, msg: `已更新青龙变量 ${envName}` };
+      return { synced: true, skipped: false, envName, remarks, msg: `已更新青龙变量 ${envName}` };
     }
 
     const postRes = await httpRequest("post", {
@@ -237,9 +293,9 @@
     });
     if (!postRes.json || postRes.json.code !== 200) {
       const errMsg = (postRes.json && postRes.json.message) || `HTTP ${postRes.status}`;
-      return { synced: false, skipped: false, envName, msg: `新增青龙变量失败 (${errMsg})` };
+      return { synced: false, skipped: false, envName, remarks, msg: `新增青龙变量失败 (${errMsg})` };
     }
-    return { synced: true, skipped: false, envName, msg: `已新增青龙变量 ${envName}` };
+    return { synced: true, skipped: false, envName, remarks, msg: `已新增青龙变量 ${envName}` };
   }
 
   const SITES = {
@@ -250,12 +306,27 @@
       extract(cookie, cMap) {
         const a2 = getCookieCI(cMap, "A2");
         if (!a2) return null;
+        if (hasResponse && respStatus && respStatus !== 200) return null;
+
+        let username = "";
+        if (hasResponse && respBody) {
+          const parsedUser = extractV2exUsername(respBody, url);
+          if (parsedUser === null) return null; // 未登录或风控拦截页，不覆盖有效 Cookie
+          username = parsedUser;
+        }
+
+        const safeCookie = stripAmpersandCookies(cookie);
         const hasPb3 = Boolean(getCookieCI(cMap, "PB3_SESSION"));
+        const accountRemarks = username ? `V2EX - ${username}` : "";
         return {
-          value: cookie,
+          value: safeCookie,
           coreKey: a2,
-          richness: hasPb3 ? 2 : 1,
-          status: `A2: ✅ | PB3_SESSION: ${hasPb3 ? "✅" : "⚠️"}`,
+          accountKey: username ? username.toLowerCase() : "",
+          remarks: accountRemarks,
+          richness: (hasPb3 ? 2 : 1) + (username ? 1 : 0),
+          status: username
+            ? `账号: ${username} | A2: ✅ | PB3: ${hasPb3 ? "✅" : "⚠️"}`
+            : `A2: ✅ | PB3_SESSION: ${hasPb3 ? "✅" : "⚠️"}`,
         };
       },
     },
@@ -409,7 +480,9 @@
     return;
   }
 
-  const storeKey = `ql_site_cookie_v1_${siteKey}`;
+  const storeKey = extracted.accountKey
+    ? `ql_site_cookie_v1_${siteKey}_${extracted.accountKey}`
+    : `ql_site_cookie_v1_${siteKey}`;
   const prev = parseJsonSafe($persistentStore.read(storeKey)) || {};
   const now = Date.now();
   const withinWindow = now - (prev.ts || 0) < DEDUP_WINDOW_MS;
@@ -440,10 +513,17 @@
 
   (async () => {
     try {
-      const syncRes = await syncToQinglong(args, siteCfg.envName, siteCfg.remarks, qlEnvValue);
+      const syncRes = await syncToQinglong(
+        args,
+        siteCfg.envName,
+        siteCfg.remarks,
+        qlEnvValue,
+        extracted.remarks || ""
+      );
       if (syncRes.synced) {
+        const remarkTag = extracted.remarks ? ` (${extracted.remarks})` : "";
         $notification.post(
-          `${siteCfg.title}抓包并写入青龙成功`,
+          `${siteCfg.title}抓包并写入青龙成功${remarkTag}`,
           `${syncRes.msg} | ${extracted.status}`,
           "青龙环境变量已自动更新，抓完后可关闭抓包模块（点此通知仍可复制备份）。",
           { action: "clipboard", text: qlEnvValue }

@@ -231,8 +231,8 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 
 | 站点 | 对应青龙变量 | 推荐触发方式（开启模块与 MITM 后） |
 | --- | --- | --- |
-| V2EX | `V2EX_COOKIE` | Safari 登录并刷新 `https://www.v2ex.com/mission/daily` 或首页 |
-| 爱奇艺 | `IQIYI_COOKIE` | Safari 登录打开 `https://m.iqiyi.com/` 或 `https://vip.iqiyi.com/`（或 App 会员中心 H5） |
+| V2EX | `V2EX_COOKIE` | Safari 登录刷新 `https://www.v2ex.com/mission/daily` 或首页（自动识别用户名按备注 `V2EX - <用户名>` 分条存多号，互不覆盖） |
+| 爱奇艺 | `IQIYI_COOKIE` | 爱奇艺 App 进「我的 / VIP 会员中心」，或 Safari 登录打开 `https://m.iqiyi.com/` / `https://vip.iqiyi.com/` |
 | 什么值得买 | `SMZDM_COOKIE` | 打开什么值得买 App 点「我的/签到」，或 Safari 打开 `https://m.smzdm.com/` |
 | 恩山无线论坛 | `ENSHAN_COOKIE` | Safari 登录打开 `https://www.right.com.cn/forum/` |
 | 途虎养车 | `TUHU_TOKEN` | 打开途虎养车 App 或微信小程序进「我的/积分中心」（App/小程序通用） |

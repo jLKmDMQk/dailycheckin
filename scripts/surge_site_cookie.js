@@ -863,11 +863,17 @@
           extractXmlTag(respBody, "sessionKey") ||
           ""
         ).trim();
-        const curAccessToken = (
+        const isOAuthSessionUrl = /getSessionForPC|refreshToken|login4MergedClient/i.test(url);
+        const curApiAccessToken = (
           pickHeader("accesstoken") ||
-          q.accessToken ||
-          (respJson && respJson.accessToken) ||
-          extractXmlTag(respBody, "accessToken") ||
+          (!isOAuthSessionUrl && respJson && respJson.accessToken ? respJson.accessToken : "") ||
+          ""
+        ).trim();
+        const curAccessToken = (
+          (isOAuthSessionUrl &&
+            (q.accessToken ||
+              (respJson && respJson.accessToken) ||
+              extractXmlTag(respBody, "accessToken"))) ||
           ""
         ).trim();
         const curRefreshToken = (
@@ -877,7 +883,14 @@
           ""
         ).trim();
 
-        if (!curSson && !curLoginUser && !curSessionKey && !curAccessToken && !curRefreshToken) {
+        if (
+          !curSson &&
+          !curLoginUser &&
+          !curSessionKey &&
+          !curAccessToken &&
+          !curApiAccessToken &&
+          !curRefreshToken
+        ) {
           return null;
         }
 
@@ -888,34 +901,41 @@
         const cookieLoginUser = curLoginUser || cached.cookieLoginUser || "";
         const sessionKey = curSessionKey || cached.sessionKey || "";
         const accessToken = curAccessToken || cached.accessToken || "";
+        const apiAccessToken = curApiAccessToken || cached.apiAccessToken || "";
         const refreshToken = curRefreshToken || cached.refreshToken || "";
+        const webCookie = curLoginUser && cookie ? cookie : cached.cookie || "";
 
         const entry = {};
         if (sson) entry.sson = sson;
         if (deviceId) entry.deviceId = deviceId;
         if (cookieLoginUser) entry.cookieLoginUser = cookieLoginUser;
+        if (webCookie) entry.cookie = webCookie;
         if (sessionKey) entry.sessionKey = sessionKey;
         if (accessToken) entry.accessToken = accessToken;
+        if (apiAccessToken) entry.apiAccessToken = apiAccessToken;
         if (refreshToken) entry.refreshToken = refreshToken;
 
         $persistentStore.write(JSON.stringify(entry), cacheKey);
 
         const richness =
-          (sson ? 4 : 0) +
-          (accessToken || refreshToken ? 3 : 0) +
-          (cookieLoginUser ? 2 : 0) +
+          (sson ? 5 : 0) +
+          (refreshToken ? 5 : 0) +
+          (cookieLoginUser ? 3 : 0) +
+          (apiAccessToken ? 2 : 0) +
+          (accessToken ? 2 : 0) +
           (sessionKey ? 1 : 0) +
           (deviceId ? 1 : 0);
         const parts = [];
         if (sson) parts.push("SSON: ✅");
+        if (refreshToken) parts.push("RefreshToken: ✅");
         if (cookieLoginUser) parts.push("COOKIE_LOGIN_USER: ✅");
+        if (apiAccessToken) parts.push("API AccessToken: ✅");
         if (sessionKey) parts.push("SessionKey: ✅");
         if (deviceId) parts.push("DEVICEID: ✅");
-        if (accessToken || refreshToken) parts.push("Token: ✅");
 
         return {
           value: JSON.stringify([entry]),
-          coreKey: sson || refreshToken || accessToken || cookieLoginUser || sessionKey,
+          coreKey: sson || refreshToken || cookieLoginUser || apiAccessToken || accessToken || sessionKey,
           richness,
           status: parts.join(" | "),
         };

@@ -206,7 +206,6 @@ class AliyunPanCheckIn:
     TOKEN_URL = "https://auth.alipan.com/v2/account/token"
     SIGN_LIST_URL = "https://member.alipan.com/v1/activity/sign_in_list"
     SIGN_INFO_V2_URL = "https://member.alipan.com/v2/activity/sign_in_info"
-    SIGN_REWARD_URL = "https://member.alipan.com/v1/activity/sign_in_reward"
     PERSONAL_INFO_URL = "https://api.alipan.com/v2/databox/get_personal_info"
     DEFAULT_UA = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -356,29 +355,6 @@ class AliyunPanCheckIn:
             return f"{name} ({desc})"
         return name or desc or notice
 
-    def _claim_reward(self, auth_headers, sign_day):
-        resp, err = self._request(
-            "POST",
-            self.SIGN_REWARD_URL,
-            params={"_rx-s": "mobile"},
-            headers=auth_headers,
-            json={"signInDay": sign_day},
-        )
-        if err or resp is None:
-            return "", err
-        try:
-            payload = resp.json()
-        except ValueError:
-            return "", f"HTTP {resp.status_code}"
-        if payload.get("success"):
-            res = payload.get("result")
-            text = self._format_reward_text(res)
-            return text or "已领取", ""
-        msg = str(payload.get("message") or "").strip()
-        if "已领取" in msg or "already" in msg.lower():
-            return "今日奖励已领取", ""
-        return "", msg or f"HTTP {resp.status_code}"
-
     def _sign_v2_info(self, auth_headers, rows):
         resp, err = self._request("POST", self.SIGN_INFO_V2_URL, headers=auth_headers, json={})
         if err or resp is None:
@@ -389,12 +365,14 @@ class AliyunPanCheckIn:
             return False, f"HTTP {resp.status_code}"
         if not payload.get("success"):
             return False, str(payload.get("message") or payload.get("code") or f"HTTP {resp.status_code}").strip()
+
         res = payload.get("result") if isinstance(payload.get("result"), dict) else {}
         sign_day = int(res.get("signInDay") or 0)
         blessing = str(res.get("blessing") or "").strip()
         rows.append(("签到结果", f"签到成功{f' ({blessing})' if blessing else ''}"))
         if sign_day > 0:
             rows.append(("本月累计签到", f"{sign_day} 天"))
+
         rewards = res.get("rewards") if isinstance(res.get("rewards"), list) else []
         target = next((r for r in rewards if isinstance(r, dict) and r.get("type") == "dailySignIn"), None)
         if target is None and rewards and isinstance(rewards[0], dict):
@@ -402,8 +380,46 @@ class AliyunPanCheckIn:
         if target:
             r_name = str(target.get("name") or "").strip()
             r_desc = str(target.get("remind") or target.get("rewardDesc") or "").strip()
-            if r_name or r_desc:
-                rows.append(("今日奖励", f"{r_name}{f' ({r_desc})' if r_desc else ''}".strip()))
+            if r_name and r_desc:
+                rows.append(("今日奖励", f"{r_name} ({r_desc})"))
+            elif r_name or r_desc:
+                rows.append(("今日奖励", r_name or r_desc))
+        return True, ""
+
+    def _sign_v1_list(self, auth_headers, rows):
+        resp, err = self._request(
+            "POST",
+            self.SIGN_LIST_URL,
+            params={"_rx-s": "mobile"},
+            headers=auth_headers,
+            json={"isReward": False},
+        )
+        if err or resp is None:
+            return False, err or "无响应"
+        try:
+            payload = resp.json()
+        except ValueError:
+            return False, f"HTTP {resp.status_code}"
+        if not payload.get("success"):
+            return False, str(payload.get("message") or payload.get("code") or f"HTTP {resp.status_code}").strip()
+
+        result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+        sign_count = int(result.get("signInCount") or 0)
+        logs = result.get("signInLogs") if isinstance(result.get("signInLogs"), list) else []
+
+        today_log = None
+        for item in logs:
+            if isinstance(item, dict) and item.get("status") == "normal":
+                today_log = item
+
+        already_rewarded = bool(today_log and today_log.get("isReward"))
+        rows.append(("签到结果", "今日已签到" if already_rewarded else "签到成功"))
+        if sign_count > 0:
+            rows.append(("本月累计签到", f"{sign_count} 天"))
+
+        reward_desc = self._format_reward_text(today_log.get("reward")) if today_log else ""
+        if reward_desc:
+            rows.append(("今日奖励", f"{reward_desc}{' (已领取)' if already_rewarded else ''}"))
         return True, ""
 
     def run(self):
@@ -424,56 +440,12 @@ class AliyunPanCheckIn:
         if account_label:
             rows.append(("账号", account_label))
 
-        resp, err = self._request(
-            "POST",
-            self.SIGN_LIST_URL,
-            params={"_rx-s": "mobile"},
-            headers=auth_headers,
-            json={"isReward": False},
-        )
-        payload = None
-        if not err and resp is not None:
-            try:
-                payload = resp.json()
-            except ValueError:
-                payload = None
-
-        if not isinstance(payload, dict) or not payload.get("success"):
-            ok_v2, v2_err = self._sign_v2_info(auth_headers, rows)
-            if not ok_v2:
-                v1_msg = err or (
-                    str(payload.get("message") or payload.get("code"))
-                    if isinstance(payload, dict)
-                    else f"HTTP {resp.status_code if resp is not None else '?'}"
-                )
-                rows.append(("签到结果", f"签到失败 ({v1_msg} / v2: {v2_err})"))
+        ok_v2, v2_err = self._sign_v2_info(auth_headers, rows)
+        if not ok_v2:
+            ok_v1, v1_err = self._sign_v1_list(auth_headers, rows)
+            if not ok_v1:
+                rows.append(("签到结果", f"签到失败 ({v2_err} / v1: {v1_err})"))
                 return "\n".join(f"{k}: {v}" for k, v in rows)
-        else:
-            result = payload.get("result") if isinstance(payload.get("result"), dict) else {}
-            sign_count = int(result.get("signInCount") or 0)
-            logs = result.get("signInLogs") if isinstance(result.get("signInLogs"), list) else []
-
-            today_log = None
-            for item in logs:
-                if isinstance(item, dict) and item.get("status") == "normal":
-                    today_log = item
-
-            already_rewarded = bool(today_log and today_log.get("isReward"))
-            rows.append(("签到结果", "今日已签到" if already_rewarded else "签到成功"))
-            if sign_count > 0:
-                rows.append(("本月累计签到", f"{sign_count} 天"))
-
-            reward_desc = self._format_reward_text(today_log.get("reward")) if today_log else ""
-            if sign_count > 0 and not already_rewarded:
-                claimed_text, claim_err = self._claim_reward(auth_headers, sign_count)
-                if claimed_text:
-                    rows.append(("今日奖励", claimed_text))
-                elif reward_desc:
-                    rows.append(("今日奖励", f"{reward_desc} (领取提示: {claim_err})"))
-                elif claim_err:
-                    rows.append(("奖励领取", f"未领取 ({claim_err})"))
-            elif reward_desc:
-                rows.append(("今日奖励", f"{reward_desc} (已领取)"))
 
         storage = self._fetch_storage_info(auth_headers)
         if storage:

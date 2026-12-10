@@ -19,14 +19,13 @@
  *   - qqmusic      -> QQMUSIC_COOKIE      (QQ 音乐)
  *   - mishop       -> MISHOP_COOKIE       (小米商城)
  *   - youpin       -> YOUPIN_COOKIE       (小米有品)
- *   - cloud189     -> CLOUD189_COOKIE     (天翼云盘，支持 SSON / COOKIE_LOGIN_USER / SessionKey 免关设备锁)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/quark/aliyunpan/baidunetdisk/qqmusic/mishop/youpin/cloud189)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/quark/aliyunpan/baidunetdisk/qqmusic/mishop/youpin)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -808,139 +807,6 @@
           coreKey: serviceToken,
           richness: 1 + (youpinSession ? 1 : 0) + (distinctId ? 1 : 0),
           status: `serviceToken: ✅ | session: ${youpinSession ? "✅" : "⚠️"}`,
-        };
-      },
-    },
-    cloud189: {
-      title: "天翼云盘",
-      envName: "CLOUD189_COOKIE",
-      remarks: "天翼云盘自动抓取",
-      extract(cookie, cMap) {
-        function extractSetCookie(respHeaders, targetName) {
-          if (!respHeaders) return "";
-          let raw = "";
-          for (const k of Object.keys(respHeaders)) {
-            if (k.toLowerCase() === "set-cookie") {
-              const v = respHeaders[k];
-              raw += (Array.isArray(v) ? v.join("\n") : String(v || "")) + "\n";
-            }
-          }
-          if (!raw) return "";
-          const re = new RegExp(`(?:^|[\\n,;]\\s*)${targetName}=([^;\\r\\n]+)`, "gi");
-          let found = "";
-          let m;
-          while ((m = re.exec(raw)) !== null) {
-            const val = String(m[1] || "").trim();
-            if (val && val !== '""' && val.toLowerCase() !== "deleted") {
-              found = val;
-            }
-          }
-          return found;
-        }
-
-        function extractXmlTag(xml, tag) {
-          if (!xml) return "";
-          const m = xml.match(new RegExp(`<${tag}>([^<]+)</${tag}>`, "i"));
-          return m && m[1] ? m[1].trim() : "";
-        }
-
-        const q = parseQuery(url);
-        const respHeaders = hasResponse && $response.headers ? $response.headers : null;
-        const respJson = hasResponse ? parseJsonSafe(respBody) : null;
-
-        const curSson = (getCookieCI(cMap, "SSON") || extractSetCookie(respHeaders, "SSON")).trim();
-        const curDeviceId = (getCookieCI(cMap, "DEVICEID") || extractSetCookie(respHeaders, "DEVICEID")).trim();
-        const curLoginUser = (
-          getCookieCI(cMap, "COOKIE_LOGIN_USER") || extractSetCookie(respHeaders, "COOKIE_LOGIN_USER")
-        ).trim();
-        const curSessionKey = (
-          pickHeader("sessionkey") ||
-          q.sessionKey ||
-          q.SESSIONKEY ||
-          getCookieCI(cMap, "SESSIONKEY") ||
-          extractSetCookie(respHeaders, "SESSIONKEY") ||
-          (respJson && respJson.sessionKey) ||
-          extractXmlTag(respBody, "sessionKey") ||
-          ""
-        ).trim();
-        const isOAuthSessionUrl = /getSessionForPC|refreshToken|login4MergedClient/i.test(url);
-        const curApiAccessToken = (
-          pickHeader("accesstoken") ||
-          (!isOAuthSessionUrl && respJson && respJson.accessToken ? respJson.accessToken : "") ||
-          ""
-        ).trim();
-        const curAccessToken = (
-          (isOAuthSessionUrl &&
-            (q.accessToken ||
-              (respJson && respJson.accessToken) ||
-              extractXmlTag(respBody, "accessToken"))) ||
-          ""
-        ).trim();
-        const curRefreshToken = (
-          q.refreshToken ||
-          (respJson && respJson.refreshToken) ||
-          extractXmlTag(respBody, "refreshToken") ||
-          ""
-        ).trim();
-        const curAppId = (isOAuthSessionUrl ? q.appId || q.clientId || "" : "").trim();
-
-        if (
-          !curSson &&
-          !curLoginUser &&
-          !curSessionKey &&
-          !curAccessToken &&
-          !curApiAccessToken &&
-          !curRefreshToken
-        ) {
-          return null;
-        }
-
-        const cacheKey = "ql_cloud189_fields_v1";
-        const cached = parseJsonSafe($persistentStore.read(cacheKey)) || {};
-        const sson = curSson || cached.sson || "";
-        const deviceId = curDeviceId || cached.deviceId || "";
-        const cookieLoginUser = curLoginUser || cached.cookieLoginUser || "";
-        const sessionKey = curSessionKey || cached.sessionKey || "";
-        const accessToken = curAccessToken || cached.accessToken || "";
-        const apiAccessToken = curApiAccessToken || cached.apiAccessToken || "";
-        const refreshToken = curRefreshToken || cached.refreshToken || "";
-        const appId = curAppId || cached.appId || "";
-        const webCookie = curLoginUser && cookie ? cookie : cached.cookie || "";
-
-        const entry = {};
-        if (sson) entry.sson = sson;
-        if (deviceId) entry.deviceId = deviceId;
-        if (cookieLoginUser) entry.cookieLoginUser = cookieLoginUser;
-        if (webCookie) entry.cookie = webCookie;
-        if (sessionKey) entry.sessionKey = sessionKey;
-        if (accessToken) entry.accessToken = accessToken;
-        if (apiAccessToken) entry.apiAccessToken = apiAccessToken;
-        if (refreshToken) entry.refreshToken = refreshToken;
-        if (appId) entry.appId = appId;
-
-        $persistentStore.write(JSON.stringify(entry), cacheKey);
-
-        const richness =
-          (sson ? 5 : 0) +
-          (refreshToken ? 5 : 0) +
-          (cookieLoginUser ? 3 : 0) +
-          (apiAccessToken ? 2 : 0) +
-          (accessToken ? 2 : 0) +
-          (sessionKey ? 1 : 0) +
-          (deviceId ? 1 : 0);
-        const parts = [];
-        if (sson) parts.push("SSON: ✅");
-        if (refreshToken) parts.push("RefreshToken: ✅");
-        if (cookieLoginUser) parts.push("COOKIE_LOGIN_USER: ✅");
-        if (apiAccessToken) parts.push("API AccessToken: ✅");
-        if (sessionKey) parts.push("SessionKey: ✅");
-        if (deviceId) parts.push("DEVICEID: ✅");
-
-        return {
-          value: JSON.stringify([entry]),
-          coreKey: sson || refreshToken || cookieLoginUser || apiAccessToken || accessToken || sessionKey,
-          richness,
-          status: parts.join(" | "),
         };
       },
     },

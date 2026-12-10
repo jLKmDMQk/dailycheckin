@@ -10,9 +10,9 @@ cron: 30 8 * * *
    - 单账号: 从途虎养车 APP 或微信小程序抓包复制请求头中的 Authorization (Bearer 前缀可选)
    - 多账号方式 A (换行或 & 分隔): 每行一个 token, 或在青龙面板添加多条同名 TUHU_TOKEN
    - 多账号方式 B (JSON 数组):
-     [{"token": "Bearer eyJ...", "channel": "app", "proxy": "http://127.0.0.1:7890"}]
+     [{"token": "Bearer eyJ...", "proxy": "http://127.0.0.1:7890"}]
 2. TUHU_CHANNEL (可选)
-   - 签到渠道, 默认 app, 可选 WXAPP 或逗号分隔 app,WXAPP
+   - 签到渠道, 默认 app,WXAPP (App + 微信小程序自动双签, 无需单独配置)
 3. TUHU_PROXY (可选)
    - 全局默认代理, 例如 http://127.0.0.1:7890 或 http://user:pass@127.0.0.1:7890
    - JSON 配置里单独指定 proxy 时以单账号配置优先
@@ -145,7 +145,7 @@ class TuhuCheckIn:
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     TIMEOUT = 15
     DEFAULT_RETRIES = 3
-    DEFAULT_CHANNELS = ("app",)
+    DEFAULT_CHANNELS = ("app", "WXAPP")
 
     def __init__(self, token, channels=None, proxy="", max_retries=DEFAULT_RETRIES):
         self.auth_header = self.normalize_token(token)
@@ -502,7 +502,7 @@ def load_accounts():
                 if isinstance(item, dict):
                     token = str(item.get("token") or item.get("authorization") or item.get("cookie") or "").strip()
                     proxy = str(item.get("proxy", "")).strip() or default_proxy
-                    channel = item.get("channel") or item.get("channels") or default_channels
+                    channel = default_channels
                 else:
                     token = str(item).strip()
                     proxy = default_proxy

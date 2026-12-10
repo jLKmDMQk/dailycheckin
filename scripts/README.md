@@ -124,13 +124,13 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_tuhu.py`
 
 - **`TUHU_TOKEN`**（必填，同时兼容 `TUHU_COOKIE`、`TUHU_TOKENS`）：
-  - 推荐使用配套 [surge_tuhu_cookie.js](./surge_tuhu_cookie.js) 抓包并**自动写入青龙**（在 Surge `argument` 配置 `ql_url`、`ql_client_id`、`ql_client_secret`）；
-  - 单账号：从途虎养车 APP 或微信小程序抓包复制请求头 `Authorization`（带或不带 `Bearer ` 前缀均可）；
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule)（或 [surge_tuhu_cookie.js](./surge_tuhu_cookie.js)）抓包并**自动写入青龙**；
+  - 单账号：从途虎养车 APP 或微信小程序**任选一端**抓包复制请求头 `Authorization`（带或不带 `Bearer ` 前缀均可，App 与小程序凭证通用，无需配置 `channel`）；
   - 多账号：添加多条同名 `TUHU_TOKEN`（自动用 `&` 拼接）、换行分隔，或填写 JSON 数组：
     ```json
-    [{"token": "Bearer eyJ...", "channel": "app", "proxy": "http://127.0.0.1:7890"}]
+    [{"token": "Bearer eyJ...", "proxy": "http://127.0.0.1:7890"}]
     ```
-- **`TUHU_CHANNEL`**（可选）：签到渠道，默认 `app`，支持 `WXAPP` 或 `app,WXAPP`。
+- **`TUHU_CHANNEL`**（可选）：默认自动执行 `app,WXAPP`（App + 微信小程序双签），一般无需配置；仅在只想跑单渠道时才需设为 `app` 或 `WXAPP`。
 - **`TUHU_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
 - **`TUHU_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`。
 - **`TUHU_NOTIFY_TITLE`**（可选）：通知标题，默认为 `途虎养车每日签到`。

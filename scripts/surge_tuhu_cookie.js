@@ -193,19 +193,15 @@
     return;
   }
 
-  const channelHdr = pickHeader("channel").toLowerCase();
-  const referer = pickHeader("referer").toLowerCase();
-  const channel = channelHdr.includes("wechat") || referer.includes("servicewechat.com") ? "WXAPP" : "app";
-
   const prev = parseJsonSafe($persistentStore.read(STORE_KEY)) || {};
   const now = Date.now();
-  if (prev.token === token && prev.channel === channel && now - (prev.ts || 0) < DEDUP_WINDOW_MS) {
+  if (prev.token === token && now - (prev.ts || 0) < DEDUP_WINDOW_MS) {
     $done({});
     return;
   }
 
-  $persistentStore.write(JSON.stringify({ token, channel, ts: now }), STORE_KEY);
-  const qlEnvValue = JSON.stringify([{ token, channel }]);
+  $persistentStore.write(JSON.stringify({ token, ts: now }), STORE_KEY);
+  const qlEnvValue = token;
 
   console.log("========== 途虎养车 青龙 TUHU_TOKEN ==========");
   console.log(qlEnvValue);
@@ -219,14 +215,14 @@
       if (syncRes.synced) {
         $notification.post(
           "途虎养车抓包并写入青龙成功",
-          `${syncRes.msg} (渠道: ${channel})`,
+          `${syncRes.msg} (App/小程序通用)`,
           "青龙环境变量已自动更新，可关闭抓包脚本（点此通知仍可复制备份）。",
           { action: "clipboard", text: qlEnvValue }
         );
       } else if (syncRes.skipped) {
         $notification.post(
           "途虎养车抓包成功",
-          `渠道: ${channel} | Authorization 已获取`,
+          "Authorization 已获取 (App/小程序通用)",
           "点此通知复制到剪贴板，或在 Surge argument 配置 ql_url/ql_client_id/ql_client_secret 开启自动写入青龙。",
           { action: "clipboard", text: qlEnvValue }
         );

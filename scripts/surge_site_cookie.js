@@ -10,6 +10,8 @@
  *   - bilibili -> BILI_COOKIE   (哔哩哔哩)
  *   - wps      -> WPS_COOKIE    (WPS)
  *   - macked   -> MACKED_COOKIE (MacKed)
+ *   - nodeseek -> NS_COOKIE     (NodeSeek)
+ *   - deepflood-> DF_COOKIE     (DeepFlood)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
@@ -516,6 +518,42 @@
           status: username
             ? `账号: ${username} | wp_auth: ✅ | cf: ${hasCf ? "✅" : "无"}`
             : `wp_auth: ✅ | cf: ${hasCf ? "✅" : "无"}`,
+        };
+      },
+    },
+    nodeseek: {
+      title: "NodeSeek",
+      envName: "NS_COOKIE",
+      remarks: "NodeSeek自动抓取",
+      extract(cookie, cMap) {
+        const sess = getCookieCI(cMap, "session");
+        if (!sess) return null;
+        const hasSmac = Boolean(getCookieCI(cMap, "smac"));
+        const hasPjwt = Boolean(getCookieCI(cMap, "pjwt"));
+        const hasCf = Boolean(getCookieCI(cMap, "cf_clearance"));
+        return {
+          value: stripAmpersandCookies(cookie),
+          coreKey: sess,
+          richness: 1 + (hasSmac ? 1 : 0) + (hasPjwt ? 1 : 0) + (hasCf ? 1 : 0),
+          status: `session: ✅ | smac: ${hasSmac ? "✅" : "⚠️"} | cf: ${hasCf ? "✅" : "无"}`,
+        };
+      },
+    },
+    deepflood: {
+      title: "DeepFlood",
+      envName: "DF_COOKIE",
+      remarks: "DeepFlood自动抓取",
+      extract(cookie, cMap) {
+        const sess = getCookieCI(cMap, "session");
+        if (!sess) return null;
+        const hasSmac = Boolean(getCookieCI(cMap, "smac"));
+        const hasPjwt = Boolean(getCookieCI(cMap, "pjwt"));
+        const hasCf = Boolean(getCookieCI(cMap, "cf_clearance"));
+        return {
+          value: stripAmpersandCookies(cookie),
+          coreKey: sess,
+          richness: 1 + (hasSmac ? 1 : 0) + (hasPjwt ? 1 : 0) + (hasCf ? 1 : 0),
+          status: `session: ✅ | smac: ${hasSmac ? "✅" : "⚠️"} | cf: ${hasCf ? "✅" : "无"}`,
         };
       },
     },

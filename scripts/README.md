@@ -17,6 +17,8 @@
 | [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `50 8 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_longfor.py`](./ql_longfor.py) | 龙湖双通道每日签到与抽奖（App + 小程序） | `15 9 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_TASKS` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_macked.py`](./ql_macked.py) | MacKed 每日签到 | `5 9 * * *` | `MACKED_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MACKED_UA` / `MACKED_PROXY` / `MACKED_RETRY` / `MACKED_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_nodeseek.py`](./ql_nodeseek.py) | NodeSeek 每日签到与收益统计 | `10 9 * * *` | `NS_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NS_RANDOM` / `NS_STATS_DAYS` / `NS_PROXY` / `NS_RETRY` / `NS_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
+| [`ql_deepflood.py`](./ql_deepflood.py) | DeepFlood 每日签到与收益统计 | `12 9 * * *` | `DF_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`DF_RANDOM` / `DF_STATS_DAYS` / `DF_PROXY` / `DF_RETRY` / `DF_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 
 ## 青龙面板订阅方式
 
@@ -61,6 +63,12 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # MacKed
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_macked.py
+
+# NodeSeek
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_nodeseek.py
+
+# DeepFlood
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_deepflood.py
 ```
 
 ## 环境变量说明
@@ -227,6 +235,15 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - 多账号：添加多条同名 `MACKED_COOKIE`（自动 `&` 拼接）、换行分隔，或 JSON 数组 `[{"cookie": "...", "ua": "...", "proxy": "..."}]`。
 - **`MACKED_UA`** / **`MACKED_PROXY`** / **`MACKED_RETRY`** / **`MACKED_NOTIFY_TITLE`**（可选）：自定义 UA、代理、网络重试次数（默认 `3`）、通知标题（默认 `MacKed 每日签到`）。
 
+### `ql_nodeseek.py` / `ql_deepflood.py`
+
+- **`NS_COOKIE` / `DF_COOKIE`**（必填，分别兼容 `NODESEEK_COOKIE`、`DEEPFLOOD_COOKIE`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（直接捕获 `HttpOnly` 的 `session` 以及 `smac`、`pjwt`、`cf_clearance`）；
+  - 多账号支持青龙多条同名变量（`&` 拼接）、换行分隔，或 JSON 数组 `[{"cookie": "...", "random": true, "proxy": "..."}]`。
+- **`NS_RANDOM` / `DF_RANDOM`**（可选）：`true` 为随机鸡腿（默认），`false` 为固定 5 个鸡腿。
+- **`NS_STATS_DAYS` / `DF_STATS_DAYS`**（可选）：NodeSeek 默认统计近 `30` 天，DeepFlood 默认 `month`（统计本月，也可填数字天数）；设为 `0` 关闭统计查询。
+- **`NS_PROXY` / `DF_PROXY`**、**`NS_IMPERSONATE` / `DF_IMPERSONATE`**（默认 `chrome136`，未安装 `curl_cffi` 时自动回退 `requests`）、**`NS_RETRY` / `DF_RETRY`**（默认 `3`）、**`NS_NOTIFY_TITLE` / `DF_NOTIFY_TITLE`**（可选）。
+
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`）：
@@ -235,7 +252,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 11 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 13 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -254,6 +271,8 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | WPS | `WPS_COOKIE` | Safari 登录打开 `https://account.wps.cn/` 或 `https://vip.wps.cn/`（或 WPS 会员中心/小程序） |
 | 龙湖 | `LONGFOR_COOKIE` | 龙湖 App 点「日日签」(抓 `L0`) + 微信小程序「龙湖天街」点「日日签」(抓 `C2`)，自动合并 |
 | MacKed | `MACKED_COOKIE` | Safari 登录打开 `https://macked.app/` 刷新首页或点一次签到（自动同步 Cookie + 匹配 UA） |
+| NodeSeek | `NS_COOKIE` | Safari 登录打开 `https://www.nodeseek.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
+| DeepFlood | `DF_COOKIE` | Safari 登录打开 `https://www.deepflood.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 
 ## 安全说明
 

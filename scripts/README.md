@@ -16,6 +16,7 @@
 | [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `45 8 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `50 8 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_longfor.py`](./ql_longfor.py) | 龙湖双通道每日签到与抽奖（App + 小程序） | `15 9 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_TASKS` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_macked.py`](./ql_macked.py) | MacKed 每日签到 | `5 9 * * *` | `MACKED_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MACKED_UA` / `MACKED_PROXY` / `MACKED_RETRY` / `MACKED_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -55,8 +56,11 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 # WPS
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_wps.py
 
-# 龙湖 App
+# 龙湖双通道
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_longfor.py
+
+# MacKed
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_macked.py
 ```
 
 ## 环境变量说明
@@ -215,6 +219,14 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`LONGFOR_SIGN_ACTIVITY_NO`** / **`LONGFOR_MINI_SIGN_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_COMPONENT_NO`**（可选）：活动换期时覆盖默认活动号 / 组件号。
 - **`LONGFOR_PROXY`** / **`LONGFOR_RETRY`** / **`LONGFOR_NOTIFY_TITLE`**（可选）：代理、网络重试次数（默认 `3`，遇到 `8040012/8040013/8040016/862101` 风控码绝不重试）、通知标题（默认 `龙湖每日签到`）。
 
+### `ql_macked.py`
+
+- **`MACKED_COOKIE`**（必填，同时兼容 `MACKED_COOKIES`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（同时打包完整 Cookie 与匹配 `User-Agent`，便于复用 `cf_clearance`）；
+  - 单账号：登录 [macked.app](https://macked.app/) 后，从浏览器 Network 请求头复制完整 `Cookie`（必须包含 `wordpress_logged_in_*`）；
+  - 多账号：添加多条同名 `MACKED_COOKIE`（自动 `&` 拼接）、换行分隔，或 JSON 数组 `[{"cookie": "...", "ua": "...", "proxy": "..."}]`。
+- **`MACKED_UA`** / **`MACKED_PROXY`** / **`MACKED_RETRY`** / **`MACKED_NOTIFY_TITLE`**（可选）：自定义 UA、代理、网络重试次数（默认 `3`）、通知标题（默认 `MacKed 每日签到`）。
+
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`）：
@@ -223,7 +235,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 10 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 11 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -241,6 +253,7 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 哔哩哔哩 | `BILI_COOKIE` | B 站 App 点「我的 → 大会员」内嵌页，或 Safari 登录打开 `https://m.bilibili.com/` / `https://www.bilibili.com/` |
 | WPS | `WPS_COOKIE` | Safari 登录打开 `https://account.wps.cn/` 或 `https://vip.wps.cn/`（或 WPS 会员中心/小程序） |
 | 龙湖 | `LONGFOR_COOKIE` | 龙湖 App 点「日日签」(抓 `L0`) + 微信小程序「龙湖天街」点「日日签」(抓 `C2`)，自动合并 |
+| MacKed | `MACKED_COOKIE` | Safari 登录打开 `https://macked.app/` 刷新首页或点一次签到（自动同步 Cookie + 匹配 UA） |
 
 ## 安全说明
 

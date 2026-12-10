@@ -9,6 +9,7 @@
  *   - nga      -> NGA_COOKIE    (NGA 玩家社区，支持 Cookie 与 App POST 表单双提取)
  *   - bilibili -> BILI_COOKIE   (哔哩哔哩)
  *   - wps      -> WPS_COOKIE    (WPS)
+ *   - macked   -> MACKED_COOKIE (MacKed)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
@@ -482,6 +483,39 @@
           coreKey: sid,
           richness: 1 + (hasUid ? 1 : 0) + (hasCsrf ? 1 : 0),
           status: `wps_sid: ✅ | uid: ${hasUid ? "✅" : "⚠️"} | csrf: ${hasCsrf ? "✅" : "⚠️"}`,
+        };
+      },
+    },
+    macked: {
+      title: "MacKed",
+      envName: "MACKED_COOKIE",
+      remarks: "MacKed自动抓取",
+      extract(cookie, cMap) {
+        let wpAuthVal = "";
+        for (const k of Object.keys(cMap)) {
+          if (k.toLowerCase().startsWith("wordpress_logged_in_") && cMap[k]) {
+            wpAuthVal = cMap[k];
+            break;
+          }
+        }
+        if (!wpAuthVal) return null;
+
+        let username = "";
+        try {
+          username = decodeURIComponent(wpAuthVal).split("|")[0].trim();
+        } catch (_) {
+          username = wpAuthVal.split("%7C")[0].split("|")[0].trim();
+        }
+        const ua = pickHeader("user-agent");
+        const hasCf = Boolean(getCookieCI(cMap, "cf_clearance"));
+        const entry = ua ? { cookie, ua } : { cookie };
+        return {
+          value: JSON.stringify([entry]),
+          coreKey: wpAuthVal,
+          richness: 1 + (hasCf ? 1 : 0) + (ua ? 1 : 0),
+          status: username
+            ? `账号: ${username} | wp_auth: ✅ | cf: ${hasCf ? "✅" : "无"}`
+            : `wp_auth: ✅ | cf: ${hasCf ? "✅" : "无"}`,
         };
       },
     },

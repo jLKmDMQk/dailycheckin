@@ -12,6 +12,7 @@
  *   - macked   -> MACKED_COOKIE (MacKed)
  *   - nodeseek -> NS_COOKIE     (NodeSeek)
  *   - deepflood-> DF_COOKIE     (DeepFlood)
+ *   - naixi    -> NAIXI_COOKIE  (奶昔论坛)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
@@ -554,6 +555,29 @@
           coreKey: sess,
           richness: 1 + (hasSmac ? 1 : 0) + (hasPjwt ? 1 : 0) + (hasCf ? 1 : 0),
           status: `session: ✅ | smac: ${hasSmac ? "✅" : "⚠️"} | cf: ${hasCf ? "✅" : "无"}`,
+        };
+      },
+    },
+    naixi: {
+      title: "奶昔论坛",
+      envName: "NAIXI_COOKIE",
+      remarks: "奶昔论坛自动抓取",
+      extract(cookie, cMap) {
+        let authVal = "";
+        let hasSaltkey = false;
+        for (const k of Object.keys(cMap)) {
+          if (/_auth$/i.test(k) && cMap[k]) authVal = cMap[k];
+          if (/_saltkey$/i.test(k) && cMap[k]) hasSaltkey = true;
+        }
+        if (!authVal) return null;
+        const ua = pickHeader("user-agent");
+        const hasCf = Boolean(getCookieCI(cMap, "cf_clearance"));
+        const entry = ua ? { cookie, ua } : { cookie };
+        return {
+          value: JSON.stringify([entry]),
+          coreKey: authVal,
+          richness: 1 + (hasSaltkey ? 1 : 0) + (hasCf ? 1 : 0) + (ua ? 1 : 0),
+          status: `*_auth: ✅ | saltkey: ${hasSaltkey ? "✅" : "⚠️"} | cf: ${hasCf ? "✅" : "无"}`,
         };
       },
     },

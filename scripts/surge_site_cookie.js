@@ -619,22 +619,60 @@
       envName: "ALIYUN_REFRESH_TOKEN",
       remarks: "阿里云盘自动抓取",
       extract() {
+        function decodeB64Latin1(b64) {
+          const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+          const clean = String(b64 || "").replace(/[^A-Za-z0-9+/=]/g, "").replace(/=+$/, "");
+          let bits = 0;
+          let buf = 0;
+          let out = "";
+          for (let i = 0; i < clean.length; i++) {
+            const idx = alphabet.indexOf(clean[i]);
+            if (idx < 0) continue;
+            buf = (buf << 6) | idx;
+            bits += 6;
+            if (bits >= 8) {
+              bits -= 8;
+              out += String.fromCharCode((buf >> bits) & 0xff);
+            }
+          }
+          return out;
+        }
+
         const respJson = hasResponse ? parseJsonSafe(respBody) : null;
         const reqJson = parseJsonSafe(body);
-        const rt = String(
-          (respJson && respJson.refresh_token) || (reqJson && reqJson.refresh_token) || ""
+
+        let rt = String(
+          (respJson && (respJson.refresh_token || respJson.refreshToken)) ||
+            (reqJson && (reqJson.refresh_token || reqJson.refreshToken)) ||
+            ""
         ).trim();
+        let nick = String(
+          (respJson && (respJson.nick_name || respJson.nickName || respJson.user_name)) || ""
+        ).trim();
+        let userId = String((respJson && (respJson.user_id || respJson.userId)) || "").trim();
+
+        // 兼容网页扫码/短信登录接口 passport.(alipan|aliyundrive).com/newlogin/*.do 返回的 Base64 bizExt
+        if (!rt && respJson && respJson.content && respJson.content.data && respJson.content.data.bizExt) {
+          const decoded = decodeB64Latin1(respJson.content.data.bizExt);
+          const biz = parseJsonSafe(decoded);
+          const pds = biz && biz.pds_login_result ? biz.pds_login_result : null;
+          if (pds && (pds.refreshToken || pds.refresh_token)) {
+            rt = String(pds.refreshToken || pds.refresh_token).trim();
+            if (!nick) nick = String(pds.nickName || pds.userName || "").trim();
+            if (!userId) userId = String(pds.userId || "").trim();
+          } else {
+            const m = decoded.match(/"refreshToken"\s*:\s*"([A-Za-z0-9._-]{16,})"/);
+            if (m && m[1]) rt = m[1].trim();
+          }
+        }
+
         if (!rt || rt.length < 16) return null;
-        const nick = String(
-          (respJson && (respJson.nick_name || respJson.user_name)) || ""
-        ).trim();
-        const userId = String((respJson && respJson.user_id) || "").trim();
         return {
           value: rt,
           coreKey: rt,
           accountKey: userId ? userId.toLowerCase() : "",
           remarks: nick ? `阿里云盘 - ${nick}` : "",
-          richness: respJson && respJson.refresh_token ? 2 : 1,
+          richness: respJson ? 2 : 1,
           status: nick ? `账号: ${nick} | refresh_token: ✅` : "refresh_token: ✅",
         };
       },

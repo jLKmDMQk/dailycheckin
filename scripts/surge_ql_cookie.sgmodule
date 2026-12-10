@@ -1,15 +1,29 @@
 #!name=青龙自动抓包同步
-#!desc=抓包后自动将途虎养车、吾爱破解、龙湖(App L0 + 小程序 C2 双通道)的 Cookie/Token 写入青龙面板。只需在模块参数填写一次青龙地址、Client ID 和 Client Secret，所有脚本共用；抓完后建议关闭本模块。
+#!desc=抓包后自动将 10 个签到站点的 Cookie/Token 写入青龙面板（V2EX、爱奇艺、什么值得买、恩山、途虎、NGA、吾爱破解、哔哩哔哩、WPS、龙湖双通道）。只需在模块参数填写一次青龙地址、Client ID 和 Client Secret，所有脚本共用；抓完后建议关闭本模块。
 #!category=青龙签到
 #!arguments=ql_url,ql_client_id,ql_client_secret
 #!arguments-desc=ql_url：青龙面板地址，例如 http://192.168.1.10:5700 或 https://ql.example.com（留空则仅本地通知复制）\n\nql_client_id：青龙「系统设置 → 应用设置」创建的 Client ID（权限只勾选环境变量）\n\nql_client_secret：青龙应用对应的 Client Secret
 
 [Script]
+V2EX Get Cookie = type=http-request,pattern=^https:\/\/(www\.)?v2ex\.com\/(mission\/daily|balance|settings|notifications|\?|$),requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_site_cookie.js,argument="site=v2ex&ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=V2EX_COOKIE"
+
+爱奇艺 Get Cookie = type=http-request,pattern=^https:\/\/(serv\.vip\.iqiyi\.com\/vipgrowth\/query\.action|passport\.iqiyi\.com\/apis\/user\/info\.action|(m|www|vip)\.iqiyi\.com\/(u\/|my|user|vip|\?|$)),requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_site_cookie.js,argument="site=iqiyi&ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=IQIYI_COOKIE"
+
+什么值得买 Get Cookie = type=http-request,pattern=^https:\/\/(user-api\.smzdm\.com\/(checkin|vip|robot\/token)|zhiyou(\.m)?\.smzdm\.com\/user\/(info\/jsonp_get_current|checkin)|m\.smzdm\.com\/(\?|$)),requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_site_cookie.js,argument="site=smzdm&ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=SMZDM_COOKIE"
+
+恩山无线论坛 Get Cookie = type=http-request,pattern=^https:\/\/www\.right\.com\.cn\/forum\/(forum\.php|home\.php|erling_qd-sign_in\.html|\?|$),requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_site_cookie.js,argument="site=enshan&ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=ENSHAN_COOKIE"
+
 途虎养车 Get Cookie = type=http-request,pattern=^https:\/\/(api\.tuhu\.cn\/User\/GetInternalCenterInfo|(cl-)?gateway\.tuhu\.cn\/.*(getCurrentUserInfo|getSignInInfo|userCheckIn)),requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_tuhu_cookie.js,argument="ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=TUHU_TOKEN"
 
+NGA Get Cookie = type=http-request,pattern=^https?:\/\/(ngabbs\.com|bbs\.nga\.cn|nga\.178\.com)\/(nuke\.php|thread\.php|\?|$),requires-body=1,max-size=131072,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_site_cookie.js,argument="site=nga&ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=NGA_COOKIE"
+
 吾爱破解 Get Cookie = type=http-request,pattern=^https:\/\/www\.52pojie\.cn\/home\.php\?,requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_52pojie_cookie.js,argument="ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=POJIE_COOKIE"
+
+哔哩哔哩 Get Cookie = type=http-request,pattern=^https:\/\/(api\.bilibili\.com\/x\/(web-interface\/nav|member\/web\/exp\/reward|space\/myinfo)|(www|m)\.bilibili\.com\/(\?|$)),requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_site_cookie.js,argument="site=bilibili&ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=BILI_COOKIE"
+
+WPS Get Cookie = type=http-request,pattern=^https:\/\/(account\.wps\.cn\/(p\/auth\/check|api\/v3\/mine|usercenter|\?|$)|vip\.wps\.cn\/(\?|$)|vipapi\.wps\.cn\/wps_clock\/|personal-act\.wps\.cn\/activity-rubik\/|personal-bus\.wps\.cn\/(sign_in|activity\/clock_in)\/),requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_site_cookie.js,argument="site=wps&ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=WPS_COOKIE"
 
 龙湖 Get Cookie = type=http-request,pattern=^https:\/\/gw2c-hw-open\.longfor\.com\/(lmarketing-task-api-mvc-prod\/openapi\/task\/v1\/signature\/clock|llt-gateway-prod\/api\/v1\/activity\/auth\/lottery\/(sign|click|chance)),requires-body=1,max-size=131072,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_longfor_cookie.js,argument="ql_url={{{ql_url}}}&ql_client_id={{{ql_client_id}}}&ql_client_secret={{{ql_client_secret}}}&env_name=LONGFOR_COOKIE"
 
 [MITM]
-hostname = %APPEND% api.tuhu.cn, gateway.tuhu.cn, cl-gateway.tuhu.cn, www.52pojie.cn, gw2c-hw-open.longfor.com
+hostname = %APPEND% www.v2ex.com, v2ex.com, m.iqiyi.com, www.iqiyi.com, vip.iqiyi.com, passport.iqiyi.com, serv.vip.iqiyi.com, user-api.smzdm.com, zhiyou.m.smzdm.com, zhiyou.smzdm.com, m.smzdm.com, www.right.com.cn, api.tuhu.cn, gateway.tuhu.cn, cl-gateway.tuhu.cn, ngabbs.com, bbs.nga.cn, nga.178.com, www.52pojie.cn, api.bilibili.com, m.bilibili.com, www.bilibili.com, account.wps.cn, vip.wps.cn, vipapi.wps.cn, personal-act.wps.cn, personal-bus.wps.cn, gw2c-hw-open.longfor.com

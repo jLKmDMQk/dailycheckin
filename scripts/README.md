@@ -223,11 +223,24 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，所有 `xxx Get Cookie` 脚本共用）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 10 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
 ```
+
+| 站点 | 对应青龙变量 | 推荐触发方式（开启模块与 MITM 后） |
+| --- | --- | --- |
+| V2EX | `V2EX_COOKIE` | Safari 登录并刷新 `https://www.v2ex.com/mission/daily` 或首页 |
+| 爱奇艺 | `IQIYI_COOKIE` | Safari 登录打开 `https://m.iqiyi.com/` 或 `https://vip.iqiyi.com/`（或 App 会员中心 H5） |
+| 什么值得买 | `SMZDM_COOKIE` | 打开什么值得买 App 点「我的/签到」，或 Safari 打开 `https://m.smzdm.com/` |
+| 恩山无线论坛 | `ENSHAN_COOKIE` | Safari 登录打开 `https://www.right.com.cn/forum/` |
+| 途虎养车 | `TUHU_TOKEN` | 打开途虎养车 App 或微信小程序进「我的/积分中心」（App/小程序通用） |
+| NGA | `NGA_COOKIE` | 打开 NGA 玩家社区 App 点「任务」，或 Safari 登录 `https://bbs.nga.cn/` |
+| 吾爱破解 | `POJIE_COOKIE` | Safari 登录打开 `https://www.52pojie.cn/home.php?mod=task` |
+| 哔哩哔哩 | `BILI_COOKIE` | Safari 登录打开 `https://m.bilibili.com/` 或 `https://www.bilibili.com/` |
+| WPS | `WPS_COOKIE` | Safari 登录打开 `https://account.wps.cn/` 或 `https://vip.wps.cn/`（或 WPS 会员中心/小程序） |
+| 龙湖 | `LONGFOR_COOKIE` | 龙湖 App 点「日日签」(抓 `L0`) + 微信小程序「龙湖天街」点「日日签」(抓 `C2`)，自动合并 |
 
 ## 安全说明
 

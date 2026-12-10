@@ -12,14 +12,20 @@
  *   - macked   -> MACKED_COOKIE (MacKed)
  *   - nodeseek -> NS_COOKIE     (NodeSeek)
  *   - deepflood-> DF_COOKIE     (DeepFlood)
- *   - naixi    -> NAIXI_COOKIE  (奶昔论坛)
+ *   - naixi        -> NAIXI_COOKIE        (奶昔论坛)
+ *   - quark        -> QUARK_COOKIE        (夸克网盘)
+ *   - aliyunpan    -> ALIYUN_REFRESH_TOKEN (阿里云盘)
+ *   - baidunetdisk -> BAIDU_NETDISK_COOKIE (百度网盘)
+ *   - qqmusic      -> QQMUSIC_COOKIE      (QQ 音乐)
+ *   - mishop       -> MISHOP_COOKIE       (小米商城)
+ *   - youpin       -> YOUPIN_COOKIE       (小米有品)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/quark/aliyunpan/baidunetdisk/qqmusic/mishop/youpin)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -91,10 +97,21 @@
     return out;
   }
 
+  function normalizeCookie(raw) {
+    if (!raw) return "";
+    return String(raw)
+      .split(/\r?\n/)
+      .flatMap((line) => line.replace(/^\s*cookie\s*:\s*/i, "").split(";"))
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join("; ");
+  }
+
   function parseCookies(cookieStr) {
     const map = {};
-    if (!cookieStr) return map;
-    for (const chunk of cookieStr.split(";")) {
+    const normalized = normalizeCookie(cookieStr);
+    if (!normalized) return map;
+    for (const chunk of normalized.split(";")) {
       const idx = chunk.indexOf("=");
       if (idx <= 0) continue;
       const k = chunk.slice(0, idx).trim();
@@ -581,6 +598,164 @@
         };
       },
     },
+    quark: {
+      title: "夸克网盘",
+      envName: "QUARK_COOKIE",
+      remarks: "夸克网盘自动抓取",
+      extract(cookie, cMap) {
+        const pus = getCookieCI(cMap, "__pus");
+        const puus = getCookieCI(cMap, "__puus");
+        if (!pus && !puus) return null;
+        return {
+          value: cookie,
+          coreKey: puus || pus,
+          richness: (pus ? 1 : 0) + (puus ? 2 : 0),
+          status: `__pus: ${pus ? "✅" : "⚠️"} | __puus: ${puus ? "✅" : "⚠️"}`,
+        };
+      },
+    },
+    aliyunpan: {
+      title: "阿里云盘",
+      envName: "ALIYUN_REFRESH_TOKEN",
+      remarks: "阿里云盘自动抓取",
+      extract() {
+        const respJson = hasResponse ? parseJsonSafe(respBody) : null;
+        const reqJson = parseJsonSafe(body);
+        const rt = String(
+          (respJson && respJson.refresh_token) || (reqJson && reqJson.refresh_token) || ""
+        ).trim();
+        if (!rt || rt.length < 16) return null;
+        const nick = String(
+          (respJson && (respJson.nick_name || respJson.user_name)) || ""
+        ).trim();
+        const userId = String((respJson && respJson.user_id) || "").trim();
+        return {
+          value: rt,
+          coreKey: rt,
+          accountKey: userId ? userId.toLowerCase() : "",
+          remarks: nick ? `阿里云盘 - ${nick}` : "",
+          richness: respJson && respJson.refresh_token ? 2 : 1,
+          status: nick ? `账号: ${nick} | refresh_token: ✅` : "refresh_token: ✅",
+        };
+      },
+    },
+    baidunetdisk: {
+      title: "百度网盘",
+      envName: "BAIDU_NETDISK_COOKIE",
+      remarks: "百度网盘自动抓取",
+      extract(cookie, cMap) {
+        const bduss = getCookieCI(cMap, "BDUSS");
+        if (!bduss) return null;
+        const hasStoken = Boolean(getCookieCI(cMap, "STOKEN"));
+        return {
+          value: cookie,
+          coreKey: bduss,
+          richness: 1 + (hasStoken ? 1 : 0),
+          status: `BDUSS: ✅ | STOKEN: ${hasStoken ? "✅" : "⚠️"}`,
+        };
+      },
+    },
+    qqmusic: {
+      title: "QQ音乐",
+      envName: "QQMUSIC_COOKIE",
+      remarks: "QQ音乐自动抓取",
+      extract(cookie, cMap) {
+        const authst = getCookieCI(cMap, "qm_keyst");
+        const rawUin = getCookieCI(cMap, "uin");
+        const uinMatch = rawUin.match(/^o?(\d+)$/i);
+        const uin = uinMatch ? uinMatch[1].replace(/^0+/, "") || uinMatch[1] : "";
+        if (!authst || !uin) return null;
+
+        let coinActId = "";
+        let coinSceneId = "";
+        const bodyJson = parseJsonSafe(body);
+        if (bodyJson && typeof bodyJson === "object") {
+          for (const item of Object.values(bodyJson)) {
+            if (
+              item &&
+              item.module === "music.actCenter.ActCenterSignNewSvr" &&
+              item.param &&
+              item.param.ActID
+            ) {
+              if (!coinActId) coinActId = String(item.param.ActID);
+              if (!coinSceneId && item.param.ScenesID) coinSceneId = String(item.param.ScenesID);
+            }
+          }
+        }
+
+        const prevCacheKey = `ql_qqmusic_fields_${uin}`;
+        const cached = parseJsonSafe($persistentStore.read(prevCacheKey)) || {};
+        const refreshKey = getCookieCI(cMap, "refresh_key") || cached.refresh_key || "";
+        const loginType = getCookieCI(cMap, "tmeLoginType") || cached.login_type || "1";
+        coinActId = coinActId || cached.coin_act_id || "";
+        coinSceneId = coinSceneId || cached.coin_scene_id || "";
+
+        const entry = {
+          uin,
+          authst,
+          refresh_key: refreshKey,
+          login_type: loginType,
+          coin_act_id: coinActId,
+          coin_scene_id: coinSceneId,
+        };
+        $persistentStore.write(JSON.stringify(entry), prevCacheKey);
+
+        return {
+          value: JSON.stringify([entry]),
+          coreKey: `${uin}:${authst}`,
+          accountKey: uin,
+          richness: 1 + (refreshKey ? 2 : 0) + (coinActId ? 1 : 0),
+          status: `UIN: ${uin} | refresh_key: ${refreshKey ? "✅" : "⚠️"} | 金币活动: ${coinActId ? "✅" : "默认"}`,
+        };
+      },
+    },
+    mishop: {
+      title: "小米商城",
+      envName: "MISHOP_COOKIE",
+      remarks: "小米商城自动抓取",
+      extract(cookie, cMap) {
+        const token = getCookieCI(cMap, "serviceToken");
+        if (!token) return null;
+        const userId = getCookieCI(cMap, "userId") || getCookieCI(cMap, "cUserId") || "";
+        const ua = pickHeader("user-agent");
+        const dId = pickHeader("d-id");
+        const dModel = pickHeader("d-model");
+        const entry = { cookie };
+        if (userId) entry.userId = userId;
+        if (ua) entry.ua = ua;
+        if (dId) entry.dId = dId;
+        if (dModel) entry.dModel = dModel;
+        return {
+          value: JSON.stringify([entry]),
+          coreKey: token,
+          accountKey: userId || "",
+          richness: 1 + (dId ? 1 : 0) + (ua ? 1 : 0),
+          status: userId ? `UID: ${userId} | serviceToken: ✅` : "serviceToken: ✅",
+        };
+      },
+    },
+    youpin: {
+      title: "小米有品",
+      envName: "YOUPIN_COOKIE",
+      remarks: "小米有品自动抓取",
+      extract(cookie, cMap) {
+        const serviceToken = getCookieCI(cMap, "serviceToken");
+        if (!serviceToken) return null;
+        const youpinSession = getCookieCI(cMap, "youpin_sessionid") || "";
+        const distinctId = getCookieCI(cMap, "youpindistinct_id") || "";
+        const ua = pickHeader("user-agent");
+        const entry = { serviceToken };
+        if (youpinSession) entry.youpinSession = youpinSession;
+        if (distinctId) entry.distinctId = distinctId;
+        if (ua) entry.ua = ua;
+        return {
+          value: JSON.stringify([entry]),
+          coreKey: serviceToken,
+          richness: 1 + (youpinSession ? 1 : 0) + (distinctId ? 1 : 0),
+          status: `serviceToken: ✅ | session: ${youpinSession ? "✅" : "⚠️"}`,
+        };
+      },
+    },
   };
 
   const args = parseArgs();
@@ -591,7 +766,7 @@
     return;
   }
 
-  const rawCookie = pickHeader("cookie");
+  const rawCookie = normalizeCookie(pickHeader("cookie"));
   const cookieMap = parseCookies(rawCookie);
   const extracted = siteCfg.extract(rawCookie, cookieMap);
   if (!extracted || !extracted.value) {

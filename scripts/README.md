@@ -20,6 +20,14 @@
 | [`ql_nodeseek.py`](./ql_nodeseek.py) | NodeSeek 每日签到与收益统计 | `10 9 * * *` | `NS_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NS_RANDOM` / `NS_STATS_DAYS` / `NS_PROXY` / `NS_RETRY` / `NS_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 | [`ql_deepflood.py`](./ql_deepflood.py) | DeepFlood 每日签到与收益统计 | `12 9 * * *` | `DF_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`DF_RANDOM` / `DF_STATS_DAYS` / `DF_PROXY` / `DF_RETRY` / `DF_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 | [`ql_naixi.py`](./ql_naixi.py) | 奶昔论坛每日签到 | `18 9 * * *` | `NAIXI_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NAIXI_UA` / `NAIXI_IMPERSONATE` / `NAIXI_PROXY` / `NAIXI_RETRY` / `NAIXI_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
+| [`ql_quark.py`](./ql_quark.py) | 夸克网盘每日签到 | `22 8 * * *` | `QUARK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`QUARK_PROXY` / `QUARK_RETRY` / `QUARK_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_aliyunpan.py`](./ql_aliyunpan.py) | 阿里云盘每日签到 | `24 8 * * *` | `ALIYUN_REFRESH_TOKEN`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`ALIYUN_STATE_FILE` / `ALIYUN_PROXY` / `ALIYUN_RETRY` / `ALIYUN_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_baidunetdisk.py`](./ql_baidunetdisk.py) | 百度网盘每日签到与答题 | `26 8 * * *` | `BAIDU_NETDISK_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`BAIDU_NETDISK_TASKS` / `BAIDU_NETDISK_PROXY` / `BAIDU_NETDISK_RETRY` / `BAIDU_NETDISK_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `28 8 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `30 8 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_cloud189.py`](./ql_cloud189.py) | 天翼云盘每日签到 | `32 8 * * *` | `CLOUD189_ACCOUNT`（必填，`手机号#密码`，免抓包；兼容 `TY_USERNAME` + `TY_PASSWORD`）、`CLOUD189_PROXY` / `CLOUD189_RETRY` / `CLOUD189_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `34 8 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_sgcc.py`](./ql_sgcc.py) | 网上国网每日签到 | `36 8 * * *` | `SGCC_ACCOUNT`（必填，`手机号#密码`，免抓包）、`SGCC_SMS`（首次新设备验证时填 6 位验证码）、`SGCC_STATE_FILE` / `SGCC_PROXY` / `SGCC_RETRY` / `SGCC_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -73,6 +81,30 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 奶昔论坛
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_naixi.py
+
+# 夸克网盘
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_quark.py
+
+# 阿里云盘
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_aliyunpan.py
+
+# 百度网盘
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_baidunetdisk.py
+
+# 小米商城
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_mishop.py
+
+# 小米有品
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_youpin.py
+
+# 天翼云盘
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_cloud189.py
+
+# QQ 音乐
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_qqmusic.py
+
+# 网上国网
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_sgcc.py
 ```
 
 ## 环境变量说明
@@ -255,6 +287,63 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - 多账号支持青龙多条同名变量（`&` 拼接）、换行分隔，或 JSON 数组 `[{"cookie": "...", "ua": "...", "proxy": "..."}]`。
 - **`NAIXI_UA`** / **`NAIXI_IMPERSONATE`**（默认 `chrome136`，未安装 `curl_cffi` 时自动回退 `requests`）/ **`NAIXI_PROXY`** / **`NAIXI_RETRY`**（默认 `3`）/ **`NAIXI_NOTIFY_TITLE`**（可选）。
 
+### `ql_quark.py`
+
+- **`QUARK_COOKIE`**（必填，同时兼容 `QUARK_COOKIES`、`COOKIE_QUARK`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**，或从浏览器 `pan.quark.cn` 复制完整 Cookie（需含 `__pus` 或 `__puus`）。
+- **`QUARK_PROXY`** / **`QUARK_RETRY`**（默认 `3`）/ **`QUARK_NOTIFY_TITLE`**（可选）。
+
+### `ql_aliyunpan.py`
+
+- **`ALIYUN_REFRESH_TOKEN`**（必填，同时兼容 `ALIYUNPAN_TOKEN`、`ALIYUNPAN_REFRESH_TOKEN`、`ALIYUN_TOKEN`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 自动抓取 `refresh_token` 并写入青龙；
+  - 脚本自动刷新 `access_token` 并把轮换后的最新 `refresh_token` 安全持久化到本地 `.ql_aliyunpan_state.json`（权限 `600`），避免因 token 轮换失效；同时自动领取当日签到奖励。
+- **`ALIYUN_STATE_FILE`** / **`ALIYUN_PROXY`** / **`ALIYUN_RETRY`**（默认 `3`）/ **`ALIYUN_NOTIFY_TITLE`**（可选）。
+
+### `ql_baidunetdisk.py`
+
+- **`BAIDU_NETDISK_COOKIE`**（必填，同时兼容 `BAIDU_COOKIE`、`BAIDUPAN_COOKIE`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（需含 `BDUSS`）。
+- **`BAIDU_NETDISK_TASKS`**（可选）：默认 `sign,question,info`（会员成长值签到、每日自动答题、SVIP 成长值查询）。
+- **`BAIDU_NETDISK_PROXY`** / **`BAIDU_NETDISK_RETRY`**（默认 `3`）/ **`BAIDU_NETDISK_NOTIFY_TITLE`**（可选）。
+
+### `ql_mishop.py`
+
+- **`MISHOP_COOKIE`**（必填，同时兼容 `MISHOP_COOKIES`、`MI_SHOP_COOKIE`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（同时采集 `serviceToken`、`userId`、`d-id`、`d-model`、`UA`）。
+- **`MISHOP_ACT_ID`** / **`MISHOP_TASK_ID`**（可选）：活动换期时覆盖默认活动 ID / 任务 ID。
+- **`MISHOP_UA`** / **`MISHOP_PROXY`** / **`MISHOP_RETRY`**（默认 `3`）/ **`MISHOP_NOTIFY_TITLE`**（可选）。
+
+### `ql_youpin.py`
+
+- **`YOUPIN_COOKIE`**（必填，同时兼容 `YOUPIN_COOKIES`、`XIAOMI_YOUPIN_COOKIE`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（自动提取 `serviceToken`、`youpin_sessionid`、`youpindistinct_id` 与匹配 UA）。
+- **`YOUPIN_ACT_ID`**（可选）：活动换期时覆盖默认活动 ID。
+- **`YOUPIN_UA`** / **`YOUPIN_PROXY`** / **`YOUPIN_RETRY`**（默认 `3`）/ **`YOUPIN_NOTIFY_TITLE`**（可选）。
+
+### `ql_cloud189.py`
+
+- **`CLOUD189_ACCOUNT`**（必填，免抓包；同时兼容 `TY_ACCOUNT` 或旧版 `TY_USERNAME` + `TY_PASSWORD`）：
+  - 格式：`手机号#密码`（多账号用换行或 `&` 分隔），或 JSON 数组 `[{"username": "...", "password": "...", "name": "主号"}]`；
+  - 内置纯 Python RSA 加密，无需额外安装 `rsa` 依赖。
+- **`CLOUD189_PROXY`** / **`CLOUD189_RETRY`**（默认 `3`）/ **`CLOUD189_NOTIFY_TITLE`**（可选）。
+
+### `ql_qqmusic.py`
+
+- **`QQMUSIC_COOKIE`**（必填，同时兼容 `QQMUSIC_COOKIES`、`QQ_MUSIC_COOKIE`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（自动提取 `uin`、`qm_keyst`、`refresh_key`、`tmeLoginType` 与金币活动 ID）；
+  - 脚本每次运行会通过 `refresh_key` 自动续期 `musickey` 并持久化到 `.ql_qqmusic_state.json`（权限 `600`），只要每 3 天内执行一次即可长期免重抓。
+- **`QQMUSIC_TASKS`**（可选）：默认 `lvz,coin,lottery`（绿钻成长值签到、金币中心签到领奖、金币抽奖签到与每日抽奖）。
+- **`QQMUSIC_STATE_FILE`** / **`QQMUSIC_PROXY`** / **`QQMUSIC_RETRY`**（默认 `3`）/ **`QQMUSIC_NOTIFY_TITLE`**（可选）。
+
+### `ql_sgcc.py`
+
+- **`SGCC_ACCOUNT`**（必填，免抓包；同时兼容 `SGCC_PHONE` + `SGCC_PASSWORD`）：
+  - 格式：`手机号#密码`（多账号用换行或 `&` 分隔），或 JSON 数组 `[{"phone": "...", "password": "...", "sms": "", "name": "主号"}]`；
+  - 会话凭证与设备指纹持久化到本地 `.ql_sgcc_state.json`（权限 `600`），到期自动重登；
+  - **首次新设备验证**：若首次运行触发 `4006`，脚本会自动发送短信验证码，15 分钟内将收到的 6 位验证码填入 **`SGCC_SMS`**（或对应账号 JSON 的 `sms` 字段）后手动再运行一次即可完成认证（之后删除 `SGCC_SMS` 即可）。
+- **`SGCC_STATE_FILE`** / **`SGCC_PROXY`**（建议国内直连，境外代理易触发 `RK001` 风控）/ **`SGCC_RETRY`**（默认 `3`）/ **`SGCC_NOTIFY_TITLE`**（可选）。
+
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`）：
@@ -263,7 +352,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 14 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 20 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**与**天翼云盘**为账密自动登录，无需抓包）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -285,9 +374,16 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | NodeSeek | `NS_COOKIE` | Safari 登录打开 `https://www.nodeseek.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 | DeepFlood | `DF_COOKIE` | Safari 登录打开 `https://www.deepflood.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 | 奶昔论坛 | `NAIXI_COOKIE` | Safari 登录打开 `https://forum.naixi.net/k_misign-sign.html` 或首页（自动同步 Cookie + 匹配 UA） |
+| 夸克网盘 | `QUARK_COOKIE` | Safari 登录打开 `https://pan.quark.cn/` 或在夸克 App 进网盘签到页 |
+| 阿里云盘 | `ALIYUN_REFRESH_TOKEN` | 打开阿里云盘 App 刷新一次（或退出重登 / 网页版登录）触发 token 刷新响应 |
+| 百度网盘 | `BAIDU_NETDISK_COOKIE` | 打开百度网盘 App 进「我的 → 每日签到/成长值任务」，或 Safari 登录 `https://pan.baidu.com/wap/svip/growth/task` |
+| QQ 音乐 | `QQMUSIC_COOKIE` | 打开 QQ 音乐 App 进「我的 → 会员 → 每日签到」或「金币中心 → 每日签到」（自动附带 `refresh_key`） |
+| 小米商城 | `MISHOP_COOKIE` | 打开小米商城 App 进「我的 → 每日签到」点一次签到 |
+| 小米有品 | `YOUPIN_COOKIE` | 打开小米有品 App 进「我的 → 红包 / 签到有礼」停留 1 秒 |
 
 ## 安全说明
 
 - 所有脚本仅向对应站点官方域名发起请求，不向任何第三方服务外发 Cookie 或 Token。
 - Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数。
+- 本地状态持久化文件（阿里云盘、QQ 音乐、网上国网）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

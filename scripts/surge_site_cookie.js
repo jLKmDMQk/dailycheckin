@@ -390,14 +390,16 @@
           finalCookie = cookie ? `${cookie}; ${extras.join("; ")}` : extras.join("; ");
         }
 
-        const mergedMap = parseCookies(finalCookie);
+        const safeCookie = stripAmpersandCookies(finalCookie);
+        const mergedMap = parseCookies(safeCookie);
+        if (!getCookieCI(mergedMap, "P00001")) return null;
         const hasP2 = Boolean(getCookieCI(mergedMap, "P00002"));
         const hasP3 = Boolean(getCookieCI(mergedMap, "P00003") || getCookieCI(mergedMap, "P00010"));
         const hasDfp = Boolean(getCookieCI(mergedMap, "__dfp") || getCookieCI(mergedMap, "dfp"));
         const hasQyid = Boolean(getCookieCI(mergedMap, "QC005") || getCookieCI(mergedMap, "__uuid"));
         const richness = 1 + (hasP2 ? 1 : 0) + (hasP3 ? 1 : 0) + (hasDfp ? 1 : 0) + (hasQyid ? 1 : 0);
         return {
-          value: finalCookie,
+          value: safeCookie,
           coreKey: p00001,
           richness,
           status: `P00001: ✅ | P00003: ${hasP3 ? "✅" : "⚠️"} | __dfp: ${hasDfp ? "✅" : "⚠️"}`,

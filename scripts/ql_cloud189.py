@@ -237,7 +237,7 @@ class Cloud189CheckIn:
 
     def __init__(self, username, password, *, proxy="", name="", max_retries=DEFAULT_RETRIES):
         self.username = (username or "").strip()
-        self.password = (password or "").strip()
+        self.password = str(password or "")
         self.proxy = (proxy or "").strip()
         self.name = (name or "").strip()
         self.max_retries = max(0, int(max_retries))
@@ -520,7 +520,7 @@ def load_accounts():
                             accounts.append(
                                 {
                                     "username": str(item["username"]).strip(),
-                                    "password": str(item["password"]).strip(),
+                                    "password": str(item["password"]),
                                     "proxy": str(item.get("proxy") or default_proxy).strip(),
                                     "name": str(item.get("name") or "").strip(),
                                 }
@@ -529,31 +529,39 @@ def load_accounts():
             except json.JSONDecodeError:
                 pass
 
+        multi_entry_re = re.compile(r"&(?=\s*(?:(?:\+?86)?1\d{10}|[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})#)")
         accounts = []
         for raw_line in raw.splitlines():
-            line = raw_line.strip()
-            if not line:
+            line = raw_line.strip("\r\n")
+            if not line.strip():
                 continue
-            for raw_entry in line.split("&"):
-                entry = raw_entry.strip()
+            for raw_entry in multi_entry_re.split(line):
+                entry = raw_entry.strip("\r\n")
                 if "#" not in entry:
                     continue
                 user, pwd = entry.split("#", 1)
-                if user.strip() and pwd.strip():
+                if user.strip() and pwd:
                     accounts.append(
                         {
                             "username": user.strip(),
-                            "password": pwd.strip(),
+                            "password": pwd,
                             "proxy": default_proxy,
                             "name": "",
                         }
                     )
         return accounts
 
-    ty_users = [u.strip() for u in (os.getenv("TY_USERNAME") or "").split("&") if u.strip()]
-    ty_pwds = [p.strip() for p in (os.getenv("TY_PASSWORD") or "").split("&") if p.strip()]
-    if ty_users and len(ty_users) == len(ty_pwds):
-        return [{"username": u, "password": p, "proxy": default_proxy, "name": ""} for u, p in zip(ty_users, ty_pwds)]
+    raw_user = (os.getenv("CLOUD189_USERNAME") or os.getenv("TY_USERNAME") or "").strip()
+    raw_pwd = os.getenv("CLOUD189_PASSWORD") or os.getenv("TY_PASSWORD") or ""
+    if raw_user and raw_pwd:
+        users = [u.strip() for u in re.split(r"[\r\n&]+", raw_user) if u.strip()]
+        if len(users) == 1:
+            return [{"username": users[0], "password": raw_pwd.strip("\r\n"), "proxy": default_proxy, "name": ""}]
+        pwds = [p.strip("\r\n") for p in raw_pwd.splitlines() if p.strip("\r\n")]
+        if len(pwds) != len(users):
+            pwds = [p for p in raw_pwd.split("&") if p]
+        if len(users) == len(pwds):
+            return [{"username": u, "password": p, "proxy": default_proxy, "name": ""} for u, p in zip(users, pwds)]
     return []
 
 
@@ -566,7 +574,7 @@ def main():
 
     accounts = load_accounts()
     if not accounts:
-        msg = "未检测到 CLOUD189_ACCOUNT (格式: 手机号#密码) 或 TY_USERNAME/TY_PASSWORD 环境变量。"
+        msg = "未检测到 CLOUD189_ACCOUNT 或 CLOUD189_USERNAME/CLOUD189_PASSWORD (TY_USERNAME/TY_PASSWORD) 环境变量。"
         print(msg)
         send_notification(title, msg)
         return

@@ -323,8 +323,10 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ### `ql_cloud189.py`
 
-- **`CLOUD189_ACCOUNT`**（必填，免抓包；同时兼容 `TY_ACCOUNT` 或旧版 `TY_USERNAME` + `TY_PASSWORD`）：
-  - 格式：`手机号#密码`（多账号用换行或 `&` 分隔），或 JSON 数组 `[{"username": "...", "password": "...", "name": "主号"}]`；
+- **账号密码配置**（免抓包，任选其一，均完整支持密码中含 `#` / `&` / 特殊符号）：
+  - **推荐（分开填最省心）**：`CLOUD189_USERNAME` + `CLOUD189_PASSWORD`（或兼容 `TY_USERNAME` + `TY_PASSWORD`）；
+  - **JSON 数组**：`CLOUD189_ACCOUNT` 填 `[{"username": "13800138000", "password": "My#&Password!", "name": "主号"}]`；
+  - **快捷格式**：`CLOUD189_ACCOUNT` 填 `手机号#密码`（多账号换行或青龙多条同名变量自动区分，不会误切密码里的 `#` 和 `&`）；
   - 内置纯 Python RSA 加密，无需额外安装 `rsa` 依赖。
 - **`CLOUD189_PROXY`** / **`CLOUD189_RETRY`**（默认 `3`）/ **`CLOUD189_NOTIFY_TITLE`**（可选）。
 
@@ -338,8 +340,10 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ### `ql_sgcc.py`
 
-- **`SGCC_ACCOUNT`**（必填，免抓包；同时兼容 `SGCC_PHONE` + `SGCC_PASSWORD`）：
-  - 格式：`手机号#密码`（多账号用换行或 `&` 分隔），或 JSON 数组 `[{"phone": "...", "password": "...", "sms": "", "name": "主号"}]`；
+- **账号密码配置**（免抓包，任选其一，均完整支持密码中含 `#` / `&` / 特殊符号）：
+  - **推荐（分开填）**：`SGCC_PHONE` + `SGCC_PASSWORD`；
+  - **JSON 数组**：`SGCC_ACCOUNT` 填 `[{"phone": "13800138000", "password": "My#&Password!", "sms": "", "name": "主号"}]`；
+  - **快捷格式**：`SGCC_ACCOUNT` 填 `手机号#密码`（多账号换行或青龙多条同名变量自动区分）；
   - 会话凭证与设备指纹持久化到本地 `.ql_sgcc_state.json`（权限 `600`），到期自动重登；
   - **首次新设备验证**：若首次运行触发 `4006`，脚本会自动发送短信验证码，15 分钟内将收到的 6 位验证码填入 **`SGCC_SMS`**（或对应账号 JSON 的 `sms` 字段）后手动再运行一次即可完成认证（之后删除 `SGCC_SMS` 即可）。
 - **`SGCC_STATE_FILE`** / **`SGCC_PROXY`**（建议国内直连，境外代理易触发 `RK001` 风控）/ **`SGCC_RETRY`**（默认 `3`）/ **`SGCC_NOTIFY_TITLE`**（可选）。

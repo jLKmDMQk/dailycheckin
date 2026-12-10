@@ -1486,7 +1486,7 @@ def load_accounts():
                             accounts.append(
                                 {
                                     "phone": str(item.get("phone") or item.get("username")).strip(),
-                                    "password": str(item["password"]).strip(),
+                                    "password": str(item["password"]),
                                     "sms": str(item.get("sms") or default_sms).strip(),
                                     "proxy": str(item.get("proxy") or default_proxy).strip(),
                                     "name": str(item.get("name") or "").strip(),
@@ -1496,21 +1496,22 @@ def load_accounts():
             except json.JSONDecodeError:
                 pass
 
+        multi_entry_re = re.compile(r"&(?=\s*(?:\+?86)?1\d{10}#)")
         accounts = []
         for raw_line in raw.splitlines():
-            line = raw_line.strip()
-            if not line:
+            line = raw_line.strip("\r\n")
+            if not line.strip():
                 continue
-            for raw_entry in line.split("&"):
-                entry = raw_entry.strip()
+            for raw_entry in multi_entry_re.split(line):
+                entry = raw_entry.strip("\r\n")
                 if "#" not in entry:
                     continue
                 phone, pwd = entry.split("#", 1)
-                if phone.strip() and pwd.strip():
+                if phone.strip() and pwd:
                     accounts.append(
                         {
                             "phone": phone.strip(),
-                            "password": pwd.strip(),
+                            "password": pwd,
                             "sms": default_sms,
                             "proxy": default_proxy,
                             "name": "",
@@ -1519,7 +1520,7 @@ def load_accounts():
         return accounts
 
     phone_env = (os.getenv("SGCC_PHONE") or "").strip()
-    pass_env = (os.getenv("SGCC_PASSWORD") or "").strip()
+    pass_env = (os.getenv("SGCC_PASSWORD") or "").strip("\r\n")
     if phone_env and pass_env:
         return [{"phone": phone_env, "password": pass_env, "sms": default_sms, "proxy": default_proxy, "name": ""}]
     return []

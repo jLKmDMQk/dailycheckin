@@ -336,23 +336,46 @@
       remarks: "爱奇艺自动抓取",
       extract(cookie, cMap) {
         const q = parseQuery(url);
-        let p00001 = getCookieCI(cMap, "P00001") || q.P00001 || q.authcookie || "";
-        if (!p00001) return null;
+        const pickQ = (...names) => {
+          for (const n of names) {
+            if (q[n]) return q[n].trim();
+            const lower = n.toLowerCase();
+            for (const k of Object.keys(q)) {
+              if (k.toLowerCase() === lower && q[k]) return q[k].trim();
+            }
+          }
+          return "";
+        };
+
+        const cookieP1 = getCookieCI(cMap, "P00001");
+        const p00001 = cookieP1 || pickQ("P00001", "authcookie", "psp_cki");
+        if (!p00001 || p00001.length < 16) return null;
 
         let finalCookie = cookie;
-        if (!getCookieCI(cMap, "P00001")) {
-          const extras = [`P00001=${p00001}`];
-          if (q.P00003) extras.push(`P00003=${q.P00003}`);
-          if (q.dfp) extras.push(`__dfp=${q.dfp}`);
-          if (q.qyid) extras.push(`QC005=${q.qyid}`);
+        const extras = [];
+        if (!cookieP1) extras.push(`P00001=${p00001}`);
+        const qP3 = pickQ("P00003", "psp_uid", "uid");
+        if (!getCookieCI(cMap, "P00003") && !getCookieCI(cMap, "P00010") && qP3) {
+          extras.push(`P00003=${qP3}`);
+        }
+        const qDfp = pickQ("__dfp", "dfp");
+        if (!getCookieCI(cMap, "__dfp") && !getCookieCI(cMap, "dfp") && qDfp) {
+          extras.push(`__dfp=${qDfp}`);
+        }
+        const qQyid = pickQ("QC005", "qyid", "device_id");
+        if (!getCookieCI(cMap, "QC005") && !getCookieCI(cMap, "__uuid") && qQyid) {
+          extras.push(`QC005=${qQyid}`);
+        }
+        if (extras.length > 0) {
           finalCookie = cookie ? `${cookie}; ${extras.join("; ")}` : extras.join("; ");
         }
 
         const mergedMap = parseCookies(finalCookie);
+        const hasP2 = Boolean(getCookieCI(mergedMap, "P00002"));
         const hasP3 = Boolean(getCookieCI(mergedMap, "P00003") || getCookieCI(mergedMap, "P00010"));
         const hasDfp = Boolean(getCookieCI(mergedMap, "__dfp") || getCookieCI(mergedMap, "dfp"));
         const hasQyid = Boolean(getCookieCI(mergedMap, "QC005") || getCookieCI(mergedMap, "__uuid"));
-        const richness = 1 + (hasP3 ? 1 : 0) + (hasDfp ? 1 : 0) + (hasQyid ? 1 : 0);
+        const richness = 1 + (hasP2 ? 1 : 0) + (hasP3 ? 1 : 0) + (hasDfp ? 1 : 0) + (hasQyid ? 1 : 0);
         return {
           value: finalCookie,
           coreKey: p00001,

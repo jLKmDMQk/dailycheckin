@@ -238,7 +238,7 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 途虎养车 | `TUHU_TOKEN` | 打开途虎养车 App 或微信小程序进「我的/积分中心」（App/小程序通用） |
 | NGA | `NGA_COOKIE` | 打开 NGA 玩家社区 App 点「任务」，或 Safari 登录 `https://bbs.nga.cn/` |
 | 吾爱破解 | `POJIE_COOKIE` | Safari 登录打开 `https://www.52pojie.cn/home.php?mod=task` |
-| 哔哩哔哩 | `BILI_COOKIE` | Safari 登录打开 `https://m.bilibili.com/` 或 `https://www.bilibili.com/` |
+| 哔哩哔哩 | `BILI_COOKIE` | B 站 App 点「我的 → 大会员」内嵌页，或 Safari 登录打开 `https://m.bilibili.com/` / `https://www.bilibili.com/` |
 | WPS | `WPS_COOKIE` | Safari 登录打开 `https://account.wps.cn/` 或 `https://vip.wps.cn/`（或 WPS 会员中心/小程序） |
 | 龙湖 | `LONGFOR_COOKIE` | 龙湖 App 点「日日签」(抓 `L0`) + 微信小程序「龙湖天街」点「日日签」(抓 `C2`)，自动合并 |
 

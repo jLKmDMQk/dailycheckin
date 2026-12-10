@@ -816,19 +816,66 @@
       envName: "CLOUD189_COOKIE",
       remarks: "天翼云盘自动抓取",
       extract(cookie, cMap) {
+        function extractSetCookie(respHeaders, targetName) {
+          if (!respHeaders) return "";
+          let raw = "";
+          for (const k of Object.keys(respHeaders)) {
+            if (k.toLowerCase() === "set-cookie") {
+              const v = respHeaders[k];
+              raw += (Array.isArray(v) ? v.join("\n") : String(v || "")) + "\n";
+            }
+          }
+          if (!raw) return "";
+          const re = new RegExp(`(?:^|[\\n,;]\\s*)${targetName}=([^;\\r\\n]+)`, "gi");
+          let found = "";
+          let m;
+          while ((m = re.exec(raw)) !== null) {
+            const val = String(m[1] || "").trim();
+            if (val && val !== '""' && val.toLowerCase() !== "deleted") {
+              found = val;
+            }
+          }
+          return found;
+        }
+
+        function extractXmlTag(xml, tag) {
+          if (!xml) return "";
+          const m = xml.match(new RegExp(`<${tag}>([^<]+)</${tag}>`, "i"));
+          return m && m[1] ? m[1].trim() : "";
+        }
+
         const q = parseQuery(url);
-        const curSson = getCookieCI(cMap, "SSON");
-        const curDeviceId = getCookieCI(cMap, "DEVICEID");
-        const curLoginUser = getCookieCI(cMap, "COOKIE_LOGIN_USER");
+        const respHeaders = hasResponse && $response.headers ? $response.headers : null;
+        const respJson = hasResponse ? parseJsonSafe(respBody) : null;
+
+        const curSson = (getCookieCI(cMap, "SSON") || extractSetCookie(respHeaders, "SSON")).trim();
+        const curDeviceId = (getCookieCI(cMap, "DEVICEID") || extractSetCookie(respHeaders, "DEVICEID")).trim();
+        const curLoginUser = (
+          getCookieCI(cMap, "COOKIE_LOGIN_USER") || extractSetCookie(respHeaders, "COOKIE_LOGIN_USER")
+        ).trim();
         const curSessionKey = (
           pickHeader("sessionkey") ||
           q.sessionKey ||
           q.SESSIONKEY ||
           getCookieCI(cMap, "SESSIONKEY") ||
+          extractSetCookie(respHeaders, "SESSIONKEY") ||
+          (respJson && respJson.sessionKey) ||
+          extractXmlTag(respBody, "sessionKey") ||
           ""
         ).trim();
-        const curAccessToken = (pickHeader("accesstoken") || q.accessToken || "").trim();
-        const curRefreshToken = (q.refreshToken || "").trim();
+        const curAccessToken = (
+          pickHeader("accesstoken") ||
+          q.accessToken ||
+          (respJson && respJson.accessToken) ||
+          extractXmlTag(respBody, "accessToken") ||
+          ""
+        ).trim();
+        const curRefreshToken = (
+          q.refreshToken ||
+          (respJson && respJson.refreshToken) ||
+          extractXmlTag(respBody, "refreshToken") ||
+          ""
+        ).trim();
 
         if (!curSson && !curLoginUser && !curSessionKey && !curAccessToken && !curRefreshToken) {
           return null;
@@ -868,7 +915,7 @@
 
         return {
           value: JSON.stringify([entry]),
-          coreKey: sson || accessToken || refreshToken || cookieLoginUser || sessionKey,
+          coreKey: sson || refreshToken || accessToken || cookieLoginUser || sessionKey,
           richness,
           status: parts.join(" | "),
         };

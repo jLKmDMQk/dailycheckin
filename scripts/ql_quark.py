@@ -162,8 +162,12 @@ class QuarkCheckIn:
     TIMEOUT = 20
     DEFAULT_RETRIES = 3
 
-    def __init__(self, cookie, *, proxy="", name="", max_retries=DEFAULT_RETRIES):
+    def __init__(self, cookie="", *, kps="", sign="", vcode="", proxy="", name="", max_retries=DEFAULT_RETRIES):
         self.cookie_dict = self.parse_cookie(cookie)
+        self.kps = (kps or self.cookie_dict.get("kps") or "").strip()
+        self.sign = (sign or self.cookie_dict.get("sign") or "").strip()
+        self.vcode = (vcode or self.cookie_dict.get("vcode") or "").strip()
+        self.use_app_mode = bool(self.kps and self.sign and self.vcode)
         self.proxy = (proxy or "").strip()
         self.name = (name or "").strip()
         self.max_retries = max(0, int(max_retries))
@@ -179,7 +183,8 @@ class QuarkCheckIn:
             }
         )
         for ck_k, ck_v in self.cookie_dict.items():
-            self.session.cookies.set(ck_k, ck_v, domain=".quark.cn")
+            if ck_k.lower() not in ("kps", "sign", "vcode", "url", "user"):
+                self.session.cookies.set(ck_k, ck_v, domain=".quark.cn")
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
 
@@ -276,6 +281,17 @@ class QuarkCheckIn:
         msg = str(payload.get("message") or payload.get("msg") or "").lower()
         return any(kw in msg for kw in cls.AUTH_KEYWORDS)
 
+    def _growth_params(self):
+        if self.use_app_mode:
+            return {
+                "pr": "ucpro",
+                "fr": "android",
+                "kps": self.kps,
+                "sign": self.sign,
+                "vcode": self.vcode,
+            }
+        return {"pr": "ucpro", "fr": "pc", "uc_param_str": ""}
+
     def _get_account_info(self):
         resp, err = self._request("GET", self.ACCOUNT_INFO_URL, params={"fr": "pc", "platform": "pc"})
         if err or resp is None:
@@ -294,8 +310,7 @@ class QuarkCheckIn:
         return data, ""
 
     def _get_growth_info(self):
-        params = {"pr": "ucpro", "fr": "pc", "uc_param_str": ""}
-        resp, err = self._request("GET", self.GROWTH_INFO_URL, params=params)
+        resp, err = self._request("GET", self.GROWTH_INFO_URL, params=self._growth_params())
         if err or resp is None:
             return None, err
         try:
@@ -311,8 +326,12 @@ class QuarkCheckIn:
         return None, msg
 
     def _do_sign(self):
-        params = {"pr": "ucpro", "fr": "pc", "uc_param_str": ""}
-        resp, err = self._request("POST", self.GROWTH_SIGN_URL, params=params, json={"sign_cyclic": True})
+        resp, err = self._request(
+            "POST",
+            self.GROWTH_SIGN_URL,
+            params=self._growth_params(),
+            json={"sign_cyclic": True},
+        )
         if err or resp is None:
             return None, err
         try:
@@ -345,7 +364,7 @@ class QuarkCheckIn:
 
         sign_data, s_err = self._do_sign()
         if s_err == "AUTH_EXPIRED":
-            rows.append(("签到结果", "Cookie 已失效，请重新获取"))
+            rows.append(("签到结果", "凭证已失效，请重新获取"))
             return False
         if s_err or not isinstance(sign_data, dict):
             rows.append(("签到结果", f"签到失败 ({s_err or '未知错误'})"))
@@ -362,23 +381,23 @@ class QuarkCheckIn:
 
     def run(self):
         rows = []
-        if not self.cookie_dict:
-            return "签到结果: 未配置有效 Cookie"
-        if not any(k.lower() in ("__pus", "__puus") for k in self.cookie_dict):
-            rows.append(("提示", "Cookie 未包含 __pus/__puus，可能未登录"))
+        has_web_cookie = any(k.lower() in ("__pus", "__puus") for k in self.cookie_dict)
+        if not self.use_app_mode and not self.cookie_dict:
+            return "签到结果: 未配置有效夸克凭证 (App kps/sign/vcode 或网页 Cookie)"
 
-        account, acc_err = self._get_account_info()
-        if acc_err == "AUTH_EXPIRED":
-            return "\n".join(f"{k}: {v}" for k, v in [*rows, ("签到结果", "Cookie 已失效，请重新获取")])
-        nickname = (account or {}).get("nickname") or self.name
-        if nickname:
-            rows.append(("账号", str(nickname)))
-        elif acc_err:
-            rows.append(("账号查询", f"跳过 ({acc_err})"))
+        if has_web_cookie:
+            account, acc_err = self._get_account_info()
+            if acc_err == "AUTH_EXPIRED" and not self.use_app_mode:
+                return "\n".join(f"{k}: {v}" for k, v in [*rows, ("签到结果", "Cookie 已失效，请重新获取")])
+            nickname = (account or {}).get("nickname") or self.name
+            if nickname:
+                rows.append(("账号", str(nickname)))
+        elif self.name:
+            rows.append(("账号", self.name))
 
         growth, g_err = self._get_growth_info()
         if g_err == "AUTH_EXPIRED":
-            rows.append(("签到结果", "Cookie 已失效，请重新获取"))
+            rows.append(("签到结果", "凭证已失效，请重新获取"))
         elif g_err or not isinstance(growth, dict):
             rows.append(("签到结果", f"查询签到状态失败 ({g_err or '未知错误'})"))
         elif self._handle_sign(growth, rows):
@@ -396,11 +415,26 @@ class QuarkCheckIn:
         return "\n".join(f"{k}: {v}" for k, v in rows)
 
 
+def _extract_app_params_from_text(text):
+    out = {"kps": "", "sign": "", "vcode": "", "name": ""}
+    for key in ("kps", "sign", "vcode"):
+        m = re.search(rf"(?:[?&]|^|;\s*){key}=([^;&\s]+)", text)
+        if m:
+            out[key] = m.group(1).strip()
+    user_m = re.search(r"(?:^|;\s*)user=([^;\s]+)", text)
+    if user_m:
+        out["name"] = user_m.group(1).strip()
+    return out
+
+
 def _split_raw_accounts(raw_text):
     items = []
     for raw_line in raw_text.splitlines():
         line = raw_line.strip()
         if not line:
+            continue
+        if "&&" in line:
+            items.extend(p.strip() for p in line.split("&&") if p.strip())
             continue
         if "&" in line and not re.search(r"[?&][^=]+=", line) and "=" in line:
             parts = [p.strip() for p in line.split("&") if p.strip()]
@@ -426,20 +460,48 @@ def load_accounts():
                 accounts = []
                 for item in parsed:
                     if isinstance(item, str) and item.strip():
-                        accounts.append({"cookie": item.strip(), "proxy": default_proxy, "name": ""})
-                    elif isinstance(item, dict) and item.get("cookie"):
+                        p = _extract_app_params_from_text(item.strip())
                         accounts.append(
                             {
-                                "cookie": str(item["cookie"]).strip(),
+                                "cookie": item.strip(),
+                                "kps": p["kps"],
+                                "sign": p["sign"],
+                                "vcode": p["vcode"],
+                                "proxy": default_proxy,
+                                "name": p["name"],
+                            }
+                        )
+                    elif isinstance(item, dict) and (
+                        item.get("cookie") or (item.get("kps") and item.get("sign") and item.get("vcode"))
+                    ):
+                        accounts.append(
+                            {
+                                "cookie": str(item.get("cookie") or "").strip(),
+                                "kps": str(item.get("kps") or "").strip(),
+                                "sign": str(item.get("sign") or "").strip(),
+                                "vcode": str(item.get("vcode") or "").strip(),
                                 "proxy": str(item.get("proxy") or default_proxy).strip(),
-                                "name": str(item.get("name") or "").strip(),
+                                "name": str(item.get("name") or item.get("user") or "").strip(),
                             }
                         )
                 return accounts
         except json.JSONDecodeError:
             pass
 
-    return [{"cookie": item, "proxy": default_proxy, "name": ""} for item in _split_raw_accounts(raw)]
+    accounts = []
+    for item in _split_raw_accounts(raw):
+        p = _extract_app_params_from_text(item)
+        accounts.append(
+            {
+                "cookie": item,
+                "kps": p["kps"],
+                "sign": p["sign"],
+                "vcode": p["vcode"],
+                "proxy": default_proxy,
+                "name": p["name"],
+            }
+        )
+    return accounts
 
 
 def main():
@@ -451,7 +513,7 @@ def main():
 
     accounts = load_accounts()
     if not accounts:
-        msg = "未检测到 QUARK_COOKIE 环境变量，请先在青龙面板配置夸克网盘 Cookie。"
+        msg = "未检测到 QUARK_COOKIE 环境变量，请先在青龙面板配置夸克网盘凭证。"
         print(msg)
         send_notification(title, msg)
         return
@@ -459,7 +521,10 @@ def main():
     sections = []
     for idx, acc in enumerate(accounts, start=1):
         checker = QuarkCheckIn(
-            cookie=acc["cookie"],
+            cookie=acc.get("cookie", ""),
+            kps=acc.get("kps", ""),
+            sign=acc.get("sign", ""),
+            vcode=acc.get("vcode", ""),
             proxy=acc.get("proxy", ""),
             name=acc.get("name", ""),
             max_retries=max_retries,

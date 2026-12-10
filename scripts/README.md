@@ -378,7 +378,7 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | NodeSeek | `NS_COOKIE` | Safari 登录打开 `https://www.nodeseek.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 | DeepFlood | `DF_COOKIE` | Safari 登录打开 `https://www.deepflood.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 | 奶昔论坛 | `NAIXI_COOKIE` | Safari 登录打开 `https://forum.naixi.net/k_misign-sign.html` 或首页（自动同步 Cookie + 匹配 UA） |
-| 夸克网盘 | `QUARK_COOKIE` | Safari 登录打开 `https://pan.quark.cn/` 或在夸克 App 进网盘签到页 |
+| 夸克网盘 | `QUARK_COOKIE` | 夸克 App 进「网盘 → 签到/领容量」（自动抓 `kps/sign/vcode`），或 Safari 登录打开 `https://pan.quark.cn/`（自动抓网页 Cookie） |
 | 阿里云盘 | `ALIYUN_REFRESH_TOKEN` | Safari 打开 `https://www.alipan.com/` 退出后重新扫码/短信登录（或 App 退出重登 / 2 小时后自动刷新 token；网页也可直接控制台执行 `JSON.parse(localStorage.token).refresh_token` 获取） |
 | 百度网盘 | `BAIDU_NETDISK_COOKIE` | 打开百度网盘 App 进「我的 → 每日签到/成长值任务」，或 Safari 登录 `https://pan.baidu.com/wap/svip/growth/task` |
 | QQ 音乐 | `QQMUSIC_COOKIE` | 打开 QQ 音乐 App 进「我的 → 会员 → 每日签到」或「金币中心 → 每日签到」（自动附带 `refresh_key`） |

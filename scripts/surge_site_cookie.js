@@ -603,14 +603,30 @@
       envName: "QUARK_COOKIE",
       remarks: "夸克网盘自动抓取",
       extract(cookie, cMap) {
+        const q = parseQuery(url);
+        const kps = (q.kps || getCookieCI(cMap, "kps") || "").trim();
+        const sign = (q.sign || getCookieCI(cMap, "sign") || "").trim();
+        const vcode = (q.vcode || getCookieCI(cMap, "vcode") || "").trim();
         const pus = getCookieCI(cMap, "__pus");
         const puus = getCookieCI(cMap, "__puus");
+
+        if (kps && sign && vcode) {
+          const entry = { kps, sign, vcode };
+          if (pus || puus) entry.cookie = cookie;
+          return {
+            value: JSON.stringify([entry]),
+            coreKey: `${kps}:${sign}`,
+            richness: 4 + (pus || puus ? 1 : 0),
+            status: `App 凭证 (kps/sign/vcode): ✅${pus || puus ? " | Cookie: ✅" : ""}`,
+          };
+        }
+
         if (!pus && !puus) return null;
         return {
           value: cookie,
           coreKey: puus || pus,
           richness: (pus ? 1 : 0) + (puus ? 2 : 0),
-          status: `__pus: ${pus ? "✅" : "⚠️"} | __puus: ${puus ? "✅" : "⚠️"}`,
+          status: `网页 Cookie | __pus: ${pus ? "✅" : "⚠️"} | __puus: ${puus ? "✅" : "⚠️"}`,
         };
       },
     },

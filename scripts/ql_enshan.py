@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from urllib.parse import quote, urlparse
 
@@ -83,15 +84,48 @@ def load_ql_notify():
     return None, ""
 
 
+def _call_ql_notify(send_fn, title, content):
+    thread_errors = []
+    prev_hook = getattr(threading, "excepthook", None)
+
+    def _capture_thread_exc(args):
+        tname = getattr(getattr(args, "thread", None), "name", "") or "notify"
+        ename = getattr(getattr(args, "exc_type", None), "__name__", "Exception")
+        thread_errors.append(f"{tname}:{ename}")
+
+    if prev_hook is not None:
+        threading.excepthook = _capture_thread_exc
+    try:
+        send_fn(title, content)
+    finally:
+        if prev_hook is not None:
+            threading.excepthook = prev_hook
+    return thread_errors
+
+
 def send_notification(title, content):
+    notify_retry_delays = (3, 6, 12)
     send_fn, source = load_ql_notify()
     if send_fn is not None:
-        try:
-            send_fn(title, content)
-            print(f"通知推送: 已通过 {source} 发送")
-            return
-        except Exception as exc:
-            print(f"通知推送失败 ({source}): {exc}")
+        for attempt in range(len(notify_retry_delays) + 1):
+            thread_errors = []
+            try:
+                thread_errors = _call_ql_notify(send_fn, title, content)
+            except Exception as exc:
+                err_desc = type(exc).__name__
+            else:
+                if not thread_errors:
+                    print(f"通知推送: 已通过 {source} 发送")
+                    return
+                err_desc = ", ".join(thread_errors)
+            if attempt < len(notify_retry_delays):
+                delay = notify_retry_delays[attempt]
+                print(f"通知推送失败 ({source}, {err_desc})，{delay}s 后重试")
+                time.sleep(delay)
+                continue
+            print(f"通知推送失败 ({source}): {err_desc}")
+            if thread_errors:
+                return
 
     tg_token = (os.getenv("TG_BOT_TOKEN") or "").strip()
     tg_user_id = (os.getenv("TG_USER_ID") or "").strip()
@@ -101,21 +135,28 @@ def send_notification(title, content):
             api_host = f"https://{api_host}"
         tg_proxy = (os.getenv("TG_PROXY") or "").strip()
         proxies = {"http": tg_proxy, "https": tg_proxy} if tg_proxy else None
-        try:
-            resp = requests.post(
-                f"{api_host}/bot{tg_token}/sendMessage",
-                data={"chat_id": tg_user_id, "text": f"{title}\n\n{content}"},
-                proxies=proxies,
-                timeout=15,
-            )
-            resp.raise_for_status()
-            print("通知推送: 已通过 Telegram Bot 发送")
-            return
-        except Exception as exc:
-            print(f"Telegram 推送失败: {type(exc).__name__}")
-            return
+        for attempt in range(len(notify_retry_delays) + 1):
+            try:
+                resp = requests.post(
+                    f"{api_host}/bot{tg_token}/sendMessage",
+                    data={"chat_id": tg_user_id, "text": f"{title}\n\n{content}"},
+                    proxies=proxies,
+                    timeout=15,
+                )
+                resp.raise_for_status()
+                print("通知推送: 已通过 Telegram Bot 发送")
+                return
+            except Exception as exc:
+                if attempt < len(notify_retry_delays):
+                    delay = notify_retry_delays[attempt]
+                    print(f"Telegram 推送失败 ({type(exc).__name__})，{delay}s 后重试")
+                    time.sleep(delay)
+                    continue
+                print(f"Telegram 推送失败: {type(exc).__name__}")
+                return
 
     print("通知推送: 未找到青龙 notify.py 且未配置 TG_BOT_TOKEN/TG_USER_ID，跳过推送")
+
 
 
 class EnShanCheckIn:

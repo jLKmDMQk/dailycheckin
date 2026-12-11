@@ -14,7 +14,6 @@
  *   - deepflood-> DF_COOKIE     (DeepFlood)
  *   - naixi        -> NAIXI_COOKIE        (奶昔论坛)
  *   - aliyunpan    -> ALIYUN_REFRESH_TOKEN (阿里云盘)
- *   - baidunetdisk -> BAIDU_NETDISK_COOKIE (百度网盘)
  *   - qqmusic      -> QQMUSIC_COOKIE      (QQ 音乐)
  *   - mishop       -> MISHOP_COOKIE       (小米商城)
  *   - youpin       -> YOUPIN_COOKIE       (小米有品)
@@ -24,7 +23,7 @@
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/baidunetdisk/qqmusic/mishop/youpin)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/qqmusic/mishop/youpin)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -659,22 +658,6 @@
           remarks: nick ? `阿里云盘 - ${nick}` : "",
           richness: respJson ? 2 : 1,
           status: nick ? `账号: ${nick} | refresh_token: ✅` : "refresh_token: ✅",
-        };
-      },
-    },
-    baidunetdisk: {
-      title: "百度网盘",
-      envName: "BAIDU_NETDISK_COOKIE",
-      remarks: "百度网盘自动抓取",
-      extract(cookie, cMap) {
-        const bduss = getCookieCI(cMap, "BDUSS");
-        if (!bduss) return null;
-        const hasStoken = Boolean(getCookieCI(cMap, "STOKEN"));
-        return {
-          value: cookie,
-          coreKey: bduss,
-          richness: 1 + (hasStoken ? 1 : 0),
-          status: `BDUSS: ✅ | STOKEN: ${hasStoken ? "✅" : "⚠️"}`,
         };
       },
     },

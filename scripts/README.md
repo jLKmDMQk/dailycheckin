@@ -12,10 +12,9 @@
 | [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日签到 | `0 5 0 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `0 5 0 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `0 5 0 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_52pojie.py`](./ql_52pojie.py) | 吾爱破解每日签到 | `0 5 0 * * *` | `POJIE_COOKIE`（必填，兼容 `WUAI_COOKIE`）、`POJIE_UA` / `POJIE_PROXY` / `POJIE_RETRY` / `POJIE_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `0 5 0 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `0 5 0 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_longfor.py`](./ql_longfor.py) | 龙湖双通道每日签到与抽奖（App + 小程序） | `0 5 0 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_TASKS` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_longfor.py`](./ql_longfor.py) | 龙湖小程序每日签到（C2 通道 + Token 自动续期） | `0 5 0 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_AUTO_REFRESH` / `LONGFOR_STATE_FILE` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_macked.py`](./ql_macked.py) | MacKed 每日签到 | `0 5 0 * * *` | `MACKED_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MACKED_UA` / `MACKED_PROXY` / `MACKED_RETRY` / `MACKED_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_nodeseek.py`](./ql_nodeseek.py) | NodeSeek 每日签到与收益统计 | `0 5 0 * * *` | `NS_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`NS_RANDOM` / `NS_STATS_DAYS` / `NS_PROXY` / `NS_RETRY` / `NS_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 | [`ql_deepflood.py`](./ql_deepflood.py) | DeepFlood 每日签到与收益统计 | `0 5 0 * * *` | `DF_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`DF_RANDOM` / `DF_STATS_DAYS` / `DF_PROXY` / `DF_RETRY` / `DF_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
@@ -56,16 +55,13 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 # NGA
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_nga.py
 
-# 吾爱破解
-ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_52pojie.py
-
 # 哔哩哔哩
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_bilibili.py
 
 # WPS
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_wps.py
 
-# 龙湖双通道
+# 龙湖小程序
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_longfor.py
 
 # MacKed
@@ -192,19 +188,6 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`NGA_UA`**（可选）：自定义 `User-Agent`，默认 `Nga_Official/90409`。
 - **`NGA_PROXY`** / **`NGA_RETRY`** / **`NGA_NOTIFY_TITLE`**（可选）：代理、重试次数（默认 `3`）、通知标题（默认 `NGA每日签到`）。
 
-### `ql_52pojie.py`
-
-- **`POJIE_COOKIE`**（必填，同时兼容 `WUAI_COOKIE`、`POJIE_COOKIES`）：
-  - 推荐使用配套 [surge_52pojie_cookie.js](./surge_52pojie_cookie.js) 抓包并**自动写入青龙**（同时采集完整 `HttpOnly` Cookie 与匹配 `User-Agent`，避免网宿 WZWS 校验不一致）；
-  - 单账号：登录 [吾爱破解](https://www.52pojie.cn/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（需含 `*_auth=`，建议保留浏览器验证后的 `wzws_cid`）；
-  - 多账号：添加多条同名 `POJIE_COOKIE`、换行分隔，或填写 JSON 数组：
-    ```json
-    [{"cookie": "htVC_2132_auth=...; wzws_cid=...", "ua": "Mozilla/5.0 ...", "proxy": "http://127.0.0.1:7890"}]
-    ```
-- **`POJIE_UA`**（可选）：建议填写与抓取 Cookie 浏览器一致的 `User-Agent`（便于复用 `wzws_cid`）。
-- **`POJIE_PROXY`**（可选）：全局默认代理（建议国内家庭宽带 IP）。
-- **`POJIE_RETRY`** / **`POJIE_NOTIFY_TITLE`**（可选）：重试次数（默认 `3`）、通知标题（默认 `吾爱破解每日签到`）。
-
 ### `ql_bilibili.py`
 
 - **`BILI_COOKIE`**（必填，同时兼容 `BILIBILI_COOKIE`、`BILI_COOKIES`）：
@@ -245,15 +228,16 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_longfor.py`
 
 - **`LONGFOR_COOKIE`**（必填，同时兼容 `LONGFOR_AUTH`、`LHTJ_COOKIE`）：
-  - 配合 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule)（内置 [surge_longfor_cookie.js](./surge_longfor_cookie.js)）：
-    - 在**龙湖 App** 点一次「日日签」（可选再点「幸运抽奖」）抓取 `L0` 通道；
-    - 在**微信小程序「龙湖天街」**点一次「日日签」抓取 `C2` 通道，自动合并写入同一条青龙变量（只抓其中一个通道也可正常运行）：
+  - 配合 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule)（内置 [surge_longfor_cookie.js](./surge_longfor_cookie.js)），打开**微信小程序「龙湖天街」→「会员 / 日日签」**（进入日历页或点一次签到均可抓包并自动写入青龙）：
     ```json
-    [{"usertoken": "...", "dxrisk_token": "...", "mini": {"usertoken": "...", "channel": "C2", "dxrisk_token": "..."}}]
+    [{"usertoken": "...", "channel": "C2", "bu_code": "C20400", "dxrisk_token": "..."}]
     ```
-- **`LONGFOR_TASKS`**（可选）：逗号分隔，默认 `sign,lottery,mini_sign`（`sign` App 每日签到、`lottery` App 幸运抽奖、`mini_sign` 微信小程序每日签到）。
-- **`LONGFOR_SIGN_ACTIVITY_NO`** / **`LONGFOR_MINI_SIGN_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_ACTIVITY_NO`** / **`LONGFOR_LOTTERY_COMPONENT_NO`**（可选）：活动换期时覆盖默认活动号 / 组件号。
-- **`LONGFOR_PROXY`** / **`LONGFOR_RETRY`** / **`LONGFOR_NOTIFY_TITLE`**（可选）：代理、网络重试次数（默认 `3`，遇到 `8040012/8040013/8040016/862101` 风控码绝不重试）、通知标题（默认 `龙湖每日签到`）。
+  - 向下兼容旧版双通道 JSON（自动提取其中的 `mini` 字段）以及纯 token 字符串；
+  - 脚本每次运行会先通过官方 `token2key` → `key2token` 自动续期登录 Token 并以 `0600` 权限持久化到本地 `.ql_longfor_state.json`，再查日历状态（`/signature/page-info`）避免重复签到并在签后复核。
+- **`LONGFOR_AUTO_REFRESH`**（可选）：默认 `true`，设为 `false` 关闭登录 Token 自动续期。
+- **`LONGFOR_STATE_FILE`**（可选）：续期 Token 状态文件路径，默认脚本同目录 `.ql_longfor_state.json`。
+- **`LONGFOR_MINI_SIGN_ACTIVITY_NO`** / **`LONGFOR_SIGN_ACTIVITY_NO`**（可选）：活动换期时覆盖默认活动号。
+- **`LONGFOR_PROXY`** / **`LONGFOR_RETRY`** / **`LONGFOR_NOTIFY_TITLE`**（可选）：代理、网络重试次数（默认 `3`，遇到 `8040012/8040013/8040016/862101/801810/801811/801812` 风控码绝不重试）、通知标题（默认 `龙湖小程序每日签到`）。
 
 ### `ql_macked.py`
 
@@ -333,7 +317,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 19 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**为账密自动登录，无需抓包）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 18 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**为账密自动登录，无需抓包）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -347,10 +331,9 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 恩山无线论坛 | `ENSHAN_COOKIE` | Safari 登录打开 `https://www.right.com.cn/forum/` |
 | 途虎养车 | `TUHU_TOKEN` | 打开途虎养车 App 或微信小程序进「我的/积分中心」（App/小程序通用） |
 | NGA | `NGA_COOKIE` | 打开 NGA 玩家社区 App 点「任务」，或 Safari 登录 `https://bbs.nga.cn/` |
-| 吾爱破解 | `POJIE_COOKIE` | Safari 登录打开 `https://www.52pojie.cn/home.php?mod=task` |
 | 哔哩哔哩 | `BILI_COOKIE` | B 站 App 点「我的 → 大会员」内嵌页，或 Safari 登录打开 `https://m.bilibili.com/` / `https://www.bilibili.com/` |
 | WPS | `WPS_COOKIE` | Safari 登录打开 `https://account.wps.cn/` 或 `https://vip.wps.cn/`（或 WPS 会员中心/小程序） |
-| 龙湖 | `LONGFOR_COOKIE` | 龙湖 App 点「日日签」(抓 `L0`) + 微信小程序「龙湖天街」点「日日签」(抓 `C2`)，自动合并 |
+| 龙湖小程序 | `LONGFOR_COOKIE` | 微信小程序「龙湖天街」→「会员 / 日日签」（进入日历页或点一次签到即可抓 `C2` 凭据） |
 | MacKed | `MACKED_COOKIE` | Safari 登录打开 `https://macked.app/` 刷新首页或点一次签到（自动同步 Cookie + 匹配 UA） |
 | NodeSeek | `NS_COOKIE` | Safari 登录打开 `https://www.nodeseek.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
 | DeepFlood | `DF_COOKIE` | Safari 登录打开 `https://www.deepflood.com/board` 或首页（自动抓含 HttpOnly `session` 的完整 Cookie） |
@@ -365,5 +348,5 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 
 - 所有脚本仅向对应站点官方域名发起请求，不向任何第三方服务外发 Cookie 或 Token。
 - Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数。
-- 本地状态持久化文件（阿里云盘、QQ 音乐、网上国网）默认以 `0600` 权限写入脚本同目录。
+- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、网上国网）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

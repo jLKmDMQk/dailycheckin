@@ -1,33 +1,39 @@
 #!/usr/bin/env python3
 """
-new Env('龙湖每日签到');
+new Env('龙湖小程序每日签到');
 cron: 0 5 0 * * *
 
-独立版龙湖双通道 (App L0 签到+抽奖 + 微信小程序 C2 签到) 脚本 (适用于青龙面板 / 本地定时任务)
+独立版龙湖天街微信小程序 (C2 通道) 每日签到脚本 (适用于青龙面板 / 本地定时任务)
+
+功能特性:
+- 仅使用微信小程序 (C2) 官方接口, 避免 App (L0) 通道高频触发顶象风控
+- 支持官方登录 Token 自动续期 (token2key -> key2token) 并以 0600 权限本地持久化
+- 签到前先查日历状态 (/signature/page-info), 今日已签直接跳过, 签完复核确认
+- 向下兼容旧版双通道 LONGFOR_COOKIE JSON (自动提取其中的 mini 字段)
 
 环境变量说明:
 1. LONGFOR_COOKIE (必填, 同时兼容 LONGFOR_AUTH / LHTJ_COOKIE / LONGFOR_COOKIES)
    - 推荐使用配套 Surge 抓包模块 scripts/surge_ql_cookie.sgmodule:
-     在龙湖 App 点一次「日日签」抓 L0 通道、在微信小程序「龙湖天街」点一次「日日签」抓 C2 通道,
-     自动合并为单条 JSON 推送写入 LONGFOR_COOKIE:
-     [{"usertoken": "...", "dxrisk_token": "...", "mini": {"usertoken": "...", "channel": "C2", ...}}]
-   - 向下兼容仅抓 App (L0) 或仅抓小程序 (C2) 的单通道配置, 缺失的通道自动跳过
-   - JSON 可选字段: name (备注), proxy (单账号代理), sign_activity_no, lottery_activity_no, lottery_component_no
-2. LONGFOR_TASKS (可选)
-   - 逗号分隔启用任务, 默认 sign,lottery,mini_sign
-   - sign: 龙湖 App (L0)「日日签」每日签到 (成长值 / 珑珠)
-   - lottery: 龙湖 App (L0) 每日幸运抽奖 (领次数 -> 查剩余次数 -> 循环抽奖)
-   - mini_sign: 龙湖天街微信小程序 (C2)「日日签」每日签到 (独立一份成长值 / 珑珠)
-3. LONGFOR_SIGN_ACTIVITY_NO / LONGFOR_MINI_SIGN_ACTIVITY_NO / LONGFOR_LOTTERY_ACTIVITY_NO / LONGFOR_LOTTERY_COMPONENT_NO (可选)
-   - 活动换期时可通过环境变量覆盖默认活动号 / 组件号 (JSON 内字段优先)
-4. LONGFOR_PROXY (可选)
+     打开微信小程序「龙湖天街」→「会员 / 日日签」(进入页面或点一次签到即可抓包并自动写入青龙):
+     [{"usertoken": "...", "channel": "C2", "bu_code": "C20400", "dxrisk_token": "...", ...}]
+   - 向下兼容旧版双通道 JSON (自动读取 mini 字段) 以及纯 token 字符串
+   - JSON 可选字段: name (备注), proxy (单账号代理), sign_activity_no, auto_refresh
+2. LONGFOR_MINI_SIGN_ACTIVITY_NO / LONGFOR_SIGN_ACTIVITY_NO (可选)
+   - 活动换期时覆盖默认活动号 (默认 11111111111686241863606037740000, JSON 内字段优先)
+3. LONGFOR_AUTO_REFRESH (可选)
+   - 是否在签到前通过官方 token2key/key2token 自动续期登录 Token, 默认 true (设为 false 关闭)
+4. LONGFOR_STATE_FILE (可选)
+   - 续期 Token 持久化文件路径, 默认为脚本同目录 .ql_longfor_state.json (权限 0600)
+5. LONGFOR_PROXY (可选)
    - 全局默认代理, 例如 http://127.0.0.1:7890
-5. LONGFOR_RETRY (可选)
-   - 仅对网络异常或 429/5xx 重试, 默认 3 次 (遇到 8040012/8040013/8040016/862101 风控码绝不重试)
-6. LONGFOR_NOTIFY_TITLE (可选)
-   - 推送通知标题, 默认为「龙湖每日签到」
+6. LONGFOR_RETRY (可选)
+   - 仅对网络异常或 429/5xx 重试, 默认 3 次 (遇到风控码绝不重试)
+7. LONGFOR_NOTIFY_TITLE (可选)
+   - 推送通知标题, 默认为「龙湖小程序每日签到」
 """
 
+import base64
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -35,10 +41,13 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlparse
 
 import requests
 import urllib3
+
+CST = timezone(timedelta(hours=8))
 
 
 def resolve_tls_verify(env_key):
@@ -47,6 +56,21 @@ def resolve_tls_verify(env_key):
         urllib3.disable_warnings()
         return False
     return True
+
+
+def parse_bool_flag(value, default=True):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if not text:
+        return default
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    return default
 
 
 def load_ql_notify():
@@ -126,71 +150,166 @@ def send_notification(title, content):
     print("通知推送: 未找到青龙 notify.py 且未配置 TG_BOT_TOKEN/TG_USER_ID，跳过推送")
 
 
+class TokenStateStore:
+    """安全地将续期后的小程序 Token 持久化到本地 JSON 文件 (权限 0600)。"""
+
+    def __init__(self, path=""):
+        if path:
+            self.path = path
+        else:
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            self.path = os.path.join(script_dir, ".ql_longfor_state.json")
+
+    @staticmethod
+    def key_for(seed_token):
+        return hashlib.sha256(seed_token.encode("utf-8")).hexdigest()[:24]
+
+    def load(self):
+        if not os.path.isfile(self.path):
+            return {}
+        try:
+            with open(self.path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def get_latest(self, seed_token):
+        if not seed_token:
+            return ""
+        data = self.load()
+        entry = data.get(self.key_for(seed_token))
+        if isinstance(entry, dict) and entry.get("token"):
+            latest = str(entry["token"]).strip()
+            if latest:
+                return latest
+        return seed_token
+
+    def save_latest(self, seed_token, new_token):
+        if not seed_token or not new_token:
+            return False
+        data = self.load()
+        key = self.key_for(seed_token)
+        existing = data.get(key)
+        if isinstance(existing, dict) and str(existing.get("token") or "").strip() == new_token:
+            return True
+        data[key] = {
+            "token": new_token,
+            "updated_at": int(time.time()),
+        }
+        parent = os.path.dirname(os.path.abspath(self.path))
+        if parent and not os.path.isdir(parent):
+            os.makedirs(parent, exist_ok=True)
+        tmp_path = f"{self.path}.tmp"
+        try:
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, self.path)
+            os.chmod(self.path, 0o600)
+            return True
+        except OSError as exc:
+            print(f"保存龙湖 Token 状态文件失败: {type(exc).__name__}")
+            return False
+
+
 class LongforCheckIn:
     HOST = "https://gw2c-hw-open.longfor.com"
     CLOCK_URL = f"{HOST}/lmarketing-task-api-mvc-prod/openapi/task/v1/signature/clock"
-    LOTTERY_BASE = f"{HOST}/llt-gateway-prod/api/v1/activity"
-    LOTTERY_SIGN_URL = f"{LOTTERY_BASE}/auth/lottery/sign"
-    LOTTERY_CHANCE_URL = f"{LOTTERY_BASE}/auth/lottery/chance"
-    LOTTERY_CLICK_URL = f"{LOTTERY_BASE}/auth/lottery/click"
+    PAGE_INFO_URL = f"{HOST}/lmarketing-task-api-mvc-prod/openapi/task/v1/signature/page-info"
+    TOKEN2KEY_URL = f"{HOST}/supera/mine/v2_6_0/token/token2key"
+    KEY2TOKEN_URL = f"{HOST}/lmember-lpns-api-prod/api/lpns/auth/v1/key2token"
 
     SIGN_GAIA_KEY = "c06753f1-3e68-437d-b592-b94656ea5517"
-    LOTTERY_GAIA_KEY = "2f9e3889-91d9-4684-8ff5-24d881438eaf"
-    DEFAULT_SIGN_ACTIVITY_NO = "11111111111736501868255956070000"
+    WALLET_GAIA_KEY = "f4a2290e-c382-45b7-949c-3253d07e9b5b"
+    MINI_SIGN_SECRET = "Q74eKtH5LePYfSjIiflUbCL2gxjTa7rF"
     DEFAULT_MINI_SIGN_ACTIVITY_NO = "11111111111686241863606037740000"
-    DEFAULT_LOTTERY_ACTIVITY_NO = "AP26A052Q8CDQZMJ"
-    DEFAULT_LOTTERY_COMPONENT_NO = "C311908N01I94VR9"
+    DEFAULT_CHANNEL = "C2"
+    DEFAULT_BU_CODE = "C20400"
+    DEFAULT_DXRISK_SOURCE = "5"
 
-    DEFAULT_UA = (
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
-    )
     DEFAULT_MINI_UA = (
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
-        "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.56(0x18003830) NetType/WIFI Language/zh_CN"
+        "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.56(0x18003830) NetType/WIFI Language/zh_CN "
+        "miniProgram/wx50282644351869da"
     )
-    DEFAULT_TASKS = ("sign", "lottery", "mini_sign")
-    VALID_TASKS = ("sign", "lottery", "mini_sign")
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
-    RISK_CODES = ("8040012", "8040013", "8040016", "862101")
+    RISK_CODES = ("8040012", "8040013", "8040016", "862101", "801810", "801811", "801812")
     AUTH_CODES = ("801007", "822001")
     AUTH_KEYWORDS = ("未登录", "登录已过期", "登录失效", "重新登录", "请登录", "token失效", "token过期")
     ALREADY_SIGNED_KEYWORDS = ("已签", "不能重复", "今日已")
     REWARD_TYPE_PAIRS = ((20, "成长值"), (30, "珑珠"))
 
-    MAX_DRAW = 10
     TIMEOUT = 15
     DEFAULT_RETRIES = 3
 
-    def __init__(self, auth, *, tasks=None, proxy="", max_retries=DEFAULT_RETRIES):
-        self.auth = auth if isinstance(auth, dict) else {}
-        self.usertoken = str(
-            self.auth.get("usertoken") or self.auth.get("token") or self.auth.get("authtoken") or ""
+    def __init__(self, auth, *, proxy="", max_retries=DEFAULT_RETRIES, state_file="", auto_refresh=None):
+        raw_auth = auth if isinstance(auth, dict) else {}
+        mini_nested = raw_auth.get("mini") if isinstance(raw_auth.get("mini"), dict) else {}
+        has_nested_mini = bool(
+            str(mini_nested.get("usertoken") or mini_nested.get("x-lf-usertoken") or mini_nested.get("token") or "").strip()
+        )
+
+        self.is_legacy_app_only = False
+        if has_nested_mini:
+            cfg = mini_nested
+        else:
+            top_channel = str(raw_auth.get("channel") or raw_auth.get("x-lf-channel") or "").strip().upper()
+            if top_channel == "L0":
+                self.is_legacy_app_only = True
+                cfg = {}
+            else:
+                cfg = raw_auth
+
+        self.name = str(cfg.get("name") or raw_auth.get("name") or "").strip()
+        self.seed_token = str(
+            cfg.get("usertoken") or cfg.get("x-lf-usertoken") or cfg.get("token") or cfg.get("authtoken") or ""
         ).strip()
-        self.dxrisk_token = str(self.auth.get("dxrisk_token") or "").strip()
-        self.dxrisk_source = str(self.auth.get("dxrisk_source") or "2").strip()
-        self.dxrisk_captcha_token = str(self.auth.get("dxrisk_captcha_token") or "undefined").strip()
-        self.user_agent = str(self.auth.get("user_agent") or self.auth.get("ua") or self.DEFAULT_UA).strip()
-        self.name = str(self.auth.get("name") or "").strip()
-        self.sign_activity_no = str(
-            self.auth.get("sign_activity_no") or os.getenv("LONGFOR_SIGN_ACTIVITY_NO") or self.DEFAULT_SIGN_ACTIVITY_NO
+        self.channel = str(cfg.get("channel") or cfg.get("x-lf-channel") or self.DEFAULT_CHANNEL).strip() or self.DEFAULT_CHANNEL
+        self.bu_code = str(cfg.get("bu_code") or cfg.get("x-lf-bu-code") or self.DEFAULT_BU_CODE).strip() or self.DEFAULT_BU_CODE
+        self.gaia_api_key = (
+            str(cfg.get("gaia_api_key") or cfg.get("x-gaia-api-key") or self.SIGN_GAIA_KEY).strip() or self.SIGN_GAIA_KEY
+        )
+        self.dxrisk_source = (
+            str(cfg.get("dxrisk_source") or cfg.get("x-lf-dxrisk-source") or self.DEFAULT_DXRISK_SOURCE).strip()
+            or self.DEFAULT_DXRISK_SOURCE
+        )
+        self.dxrisk_token = str(cfg.get("dxrisk_token") or cfg.get("x-lf-dxrisk-token") or "").strip()
+        self.dxrisk_captcha_token = str(
+            cfg.get("dxrisk_captcha_token") or cfg.get("x-lf-dxrisk-captcha-token") or ""
         ).strip()
-        self.lottery_activity_no = str(
-            self.auth.get("lottery_activity_no")
-            or os.getenv("LONGFOR_LOTTERY_ACTIVITY_NO")
-            or self.DEFAULT_LOTTERY_ACTIVITY_NO
-        ).strip()
-        self.lottery_component_no = str(
-            self.auth.get("lottery_component_no")
-            or os.getenv("LONGFOR_LOTTERY_COMPONENT_NO")
-            or self.DEFAULT_LOTTERY_COMPONENT_NO
-        ).strip()
-        self.mini = self.auth.get("mini") if isinstance(self.auth.get("mini"), dict) else {}
-        self.tasks = self._normalize_tasks(tasks)
+        self.user_agent = (
+            str(cfg.get("user_agent") or cfg.get("user-agent") or cfg.get("ua") or self.DEFAULT_MINI_UA).strip()
+            or self.DEFAULT_MINI_UA
+        )
+        self.origin = str(cfg.get("origin") or "https://longzhu.longfor.com").strip() or "https://longzhu.longfor.com"
+        self.referer = str(cfg.get("referer") or "https://longzhu.longfor.com/").strip() or "https://longzhu.longfor.com/"
+        self.sign_activity_no = (
+            str(
+                cfg.get("sign_activity_no")
+                or os.getenv("LONGFOR_MINI_SIGN_ACTIVITY_NO")
+                or os.getenv("LONGFOR_SIGN_ACTIVITY_NO")
+                or self.DEFAULT_MINI_SIGN_ACTIVITY_NO
+            ).strip()
+            or self.DEFAULT_MINI_SIGN_ACTIVITY_NO
+        )
+
         self.proxy = str(proxy or "").strip()
         self.max_retries = max(0, int(max_retries))
+        env_refresh = parse_bool_flag(os.getenv("LONGFOR_AUTO_REFRESH"), default=True)
+        cfg_refresh = cfg.get("auto_refresh") if "auto_refresh" in cfg else raw_auth.get("auto_refresh")
+        self.auto_refresh = (
+            parse_bool_flag(auto_refresh, default=True)
+            if auto_refresh is not None
+            else parse_bool_flag(cfg_refresh, default=env_refresh)
+        )
 
-        self.session = self._build_session(str(self.auth.get("cookie") or ""))
-        self.mini_session = self._build_session(str(self.mini.get("cookie") or ""))
+        resolved_state = str(
+            state_file or cfg.get("state_file") or raw_auth.get("state_file") or os.getenv("LONGFOR_STATE_FILE") or ""
+        ).strip()
+        self.state_store = TokenStateStore(resolved_state)
+        self.usertoken = self.state_store.get_latest(self.seed_token) if self.seed_token else ""
+        self.session = self._build_session(str(cfg.get("cookie") or ""))
 
     def _build_session(self, raw_cookie):
         session = requests.Session()
@@ -226,18 +345,6 @@ class LongforCheckIn:
             cookies[key] = value
         return cookies
 
-    @classmethod
-    def _normalize_tasks(cls, tasks):
-        if not tasks:
-            return cls.DEFAULT_TASKS
-        raw = re.split(r"[,;\s]+", tasks.strip()) if isinstance(tasks, str) else list(tasks)
-        result = []
-        for item in raw:
-            name = str(item).strip().lower()
-            if name in cls.VALID_TASKS and name not in result:
-                result.append(name)
-        return tuple(result) if result else cls.DEFAULT_TASKS
-
     @staticmethod
     def _format_error(exc, retries=0):
         suffix = f" (已重试 {retries} 次)" if retries > 0 else ""
@@ -271,74 +378,26 @@ class LongforCheckIn:
         return str(data.get("code") or "") in cls.RISK_CODES
 
     def _sign_headers(self):
-        return {
+        headers = {
             "x-lf-usertoken": self.usertoken,
             "token": self.usertoken,
-            "x-gaia-api-key": self.SIGN_GAIA_KEY,
-            "x-lf-channel": "L0",
-            "x-lf-bu-code": "L00602",
+            "x-gaia-api-key": self.gaia_api_key,
+            "x-lf-channel": self.channel,
+            "x-lf-bu-code": self.bu_code,
             "x-lf-dxrisk-source": self.dxrisk_source,
             "x-lf-dxrisk-token": self.dxrisk_token,
-            "x-lf-dxrisk-captcha-token": self.dxrisk_captcha_token,
             "Content-Type": "application/json;charset=UTF-8",
             "Accept": "application/json, text/plain, */*",
             "Accept-Language": "zh-CN,zh-Hans;q=0.9",
-            "Origin": "https://longzhu.longfor.com",
-            "Referer": "https://longzhu.longfor.com/",
+            "Origin": self.origin,
+            "Referer": self.referer,
             "User-Agent": self.user_agent,
         }
-
-    def _mini_sign_headers(self):
-        mini_ut = str(self.mini.get("usertoken") or self.mini.get("x-lf-usertoken") or "").strip()
-        mini_tok = str(self.mini.get("token") or mini_ut).strip()
-        headers = {
-            "x-lf-usertoken": mini_ut,
-            "token": mini_tok,
-            "x-gaia-api-key": str(
-                self.mini.get("gaia_api_key") or self.mini.get("x-gaia-api-key") or self.SIGN_GAIA_KEY
-            ).strip(),
-            "x-lf-channel": str(self.mini.get("channel") or self.mini.get("x-lf-channel") or "C2").strip(),
-            "x-lf-dxrisk-source": str(
-                self.mini.get("dxrisk_source") or self.mini.get("x-lf-dxrisk-source") or "5"
-            ).strip(),
-            "x-lf-dxrisk-token": str(self.mini.get("dxrisk_token") or self.mini.get("x-lf-dxrisk-token") or "").strip(),
-            "x-lf-dxrisk-captcha-token": str(
-                self.mini.get("dxrisk_captcha_token") or self.mini.get("x-lf-dxrisk-captcha-token") or "undefined"
-            ).strip(),
-            "Content-Type": "application/json;charset=UTF-8",
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "zh-CN,zh-Hans;q=0.9",
-            "Origin": str(self.mini.get("origin") or "https://longzhu.longfor.com").strip(),
-            "Referer": str(self.mini.get("referer") or "https://longzhu.longfor.com/").strip(),
-            "User-Agent": str(
-                self.mini.get("user_agent") or self.mini.get("user-agent") or self.DEFAULT_MINI_UA
-            ).strip(),
-        }
-        bu_code = str(self.mini.get("bu_code") or self.mini.get("x-lf-bu-code") or "").strip()
-        if bu_code:
-            headers["x-lf-bu-code"] = bu_code
+        if self.dxrisk_captcha_token and self.dxrisk_captcha_token.lower() != "undefined":
+            headers["x-lf-dxrisk-captcha-token"] = self.dxrisk_captcha_token
         return headers
 
-    def _lottery_headers(self, with_risk=True):
-        headers = {
-            "authtoken": self.usertoken,
-            "x-gaia-api-key": self.LOTTERY_GAIA_KEY,
-            "channel": "L0",
-            "bucode": "L00602",
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "zh-CN,zh-Hans;q=0.9",
-            "Origin": "https://llt.longfor.com",
-            "Referer": "https://llt.longfor.com/",
-            "User-Agent": self.user_agent,
-        }
-        if with_risk:
-            headers["x-lf-dxrisk-source"] = self.dxrisk_source
-            headers["x-lf-dxrisk-token"] = self.dxrisk_token
-        return headers
-
-    def _request_json(self, method, url, *, session=None, **kwargs):
-        sess = session or self.session
+    def _request_json(self, method, url, **kwargs):
         kwargs.setdefault("timeout", self.TIMEOUT)
         kwargs.setdefault("verify", resolve_tls_verify("LONGFOR_INSECURE_TLS"))
         kwargs.setdefault("allow_redirects", False)
@@ -350,7 +409,7 @@ class LongforCheckIn:
         last_exc = None
         for attempt in range(self.max_retries + 1):
             try:
-                resp = sess.request(method, url, **kwargs)
+                resp = self.session.request(method, url, **kwargs)
                 if resp.status_code in self.RETRY_STATUS_CODES and attempt < self.max_retries:
                     delay = 2 ** (attempt + 1)
                     retry_after = resp.headers.get("Retry-After", "")
@@ -359,13 +418,20 @@ class LongforCheckIn:
                     print(
                         f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} HTTP {resp.status_code}，{delay}s 后重试"
                     )
-                    sess.close()
+                    self.session.close()
                     time.sleep(delay)
                     continue
+                if resp.status_code != 200:
+                    return None, f"HTTP {resp.status_code}"
                 try:
                     data = resp.json()
                 except ValueError:
-                    return None, f"非 JSON 响应 (HTTP {resp.status_code})"
+                    raw_text = (resp.text or "").strip()
+                    try:
+                        decoded = base64.b64decode(raw_text, validate=True).decode("utf-8")
+                        data = json.loads(decoded)
+                    except Exception:
+                        return None, f"非 JSON 响应 (HTTP {resp.status_code})"
                 if isinstance(data, dict):
                     return data, ""
                 return None, f"响应格式异常 (HTTP {resp.status_code})"
@@ -377,21 +443,145 @@ class LongforCheckIn:
                         f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} "
                         f"{self._format_error(exc)}，{delay}s 后重试"
                     )
-                    sess.close()
+                    self.session.close()
                     time.sleep(delay)
                     continue
                 return None, self._format_error(exc, self.max_retries)
         return None, self._format_error(last_exc, self.max_retries)
 
-    def _parse_clock_response(self, data, err, channel_label):
-        if err:
-            return "error", f"请求失败 ({err})"
+    def _refresh_token_once(self, token):
+        ts = str(int(time.time() * 1000))
+        signature = hashlib.md5(f"{ts}&{self.MINI_SIGN_SECRET}".encode()).hexdigest()
+        first_headers = {
+            "lmToken": token,
+            "X-LF-Bucode": self.bu_code,
+            "X-LF-Channel": self.channel,
+            "X-LF-Api-Version": "v2_6_0",
+            "X-LF-App-Version": "2.6.0",
+            "X-LONGZHU-TimeStamp": ts,
+            "X-LONGZHU-Sign": signature,
+            "X-Client-Type": "microApp",
+            "User-Agent": self.user_agent,
+            "Origin": self.origin,
+            "Referer": self.referer,
+            "Content-Type": "application/json",
+        }
+        first, first_err = self._request_json("POST", self.TOKEN2KEY_URL, headers=first_headers, json={})
+        if first_err or not isinstance(first, dict):
+            return "", f"token2key 请求失败 ({first_err or '响应异常'})"
+        first_data = first.get("data")
+        key = first_data.get("key") if isinstance(first_data, dict) else ""
+        if not isinstance(key, str) or not key.strip():
+            code = str(first.get("code") or "")
+            msg = str(first.get("message") or first.get("msg") or "").strip()
+            detail = f"[{code}] {msg}".strip() if code or msg else "未返回有效 key"
+            return "", f"token2key 未返回有效 key ({detail})"
+
+        second_headers = {
+            "X-Gaia-Api-Key": self.WALLET_GAIA_KEY,
+            "systype": "WALLET",
+            "User-Agent": self.user_agent,
+            "Content-Type": "application/json",
+            "Origin": "https://longball.longhu.net",
+            "Referer": "https://longball.longhu.net/",
+        }
+        second, second_err = self._request_json(
+            "POST",
+            self.KEY2TOKEN_URL,
+            headers=second_headers,
+            json={"key": key.strip(), "buCode": self.bu_code, "channel": self.channel},
+        )
+        if second_err or not isinstance(second, dict):
+            return "", f"key2token 请求失败 ({second_err or '响应异常'})"
+        second_data = second.get("data")
+        if str(second.get("code") or "") != "0000" or not isinstance(second_data, dict):
+            code = str(second.get("code") or "")
+            msg = str(second.get("message") or second.get("msg") or "").strip()
+            detail = f"[{code}] {msg}".strip() if code or msg else "接口返回异常"
+            return "", f"key2token 失败 ({detail})"
+        new_token = second_data.get("token")
+        if not isinstance(new_token, str) or not new_token.strip():
+            return "", "key2token 未返回有效 Token"
+        return new_token.strip(), ""
+
+    def refresh_login_token(self):
+        if not self.auto_refresh:
+            return "已关闭 (沿用现有 Token)"
+
+        new_token, err = self._refresh_token_once(self.usertoken)
+        if not new_token and self.seed_token and self.usertoken != self.seed_token:
+            new_token, err = self._refresh_token_once(self.seed_token)
+
+        if new_token:
+            self.usertoken = new_token
+            saved = self.state_store.save_latest(self.seed_token, new_token)
+            return "续期成功 (已本地持久化)" if saved else "续期成功 (状态文件写入失败)"
+        return f"续期未成功 ({err})，沿用现有 Token"
+
+    @staticmethod
+    def _extract_today_signed(inner):
+        today = datetime.now(CST).date()
+        cur_ts = inner.get("current_date_time")
+        if cur_ts is not None and not isinstance(cur_ts, bool):
+            try:
+                ts_int = int(cur_ts)
+                if ts_int > 0:
+                    today = datetime.fromtimestamp(ts_int / 1000, CST).date()
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
+
+        signs = inner.get("seven_days_signs")
+        if not isinstance(signs, list):
+            return None
+        for entry in signs:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                ymd = (int(entry["sign_year"]), int(entry["sign_month"]), int(entry["sign_day"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if ymd != (today.year, today.month, today.day):
+                continue
+            raw_status = entry.get("sign_status", 0)
+            if isinstance(raw_status, bool):
+                return None
+            try:
+                status_val = int(raw_status)
+            except (TypeError, ValueError):
+                return None
+            return True if status_val == 20 else False if status_val == 10 else None
+        return None
+
+    def query_sign_state(self):
+        data, err = self._request_json(
+            "POST",
+            self.PAGE_INFO_URL,
+            headers=self._sign_headers(),
+            json={"activity_no": self.sign_activity_no},
+        )
+        if err or not isinstance(data, dict):
+            return "error", None, err or "日历响应异常"
+
+        code = str(data.get("code") or "")
+        msg = str(data.get("message") or data.get("msg") or "").strip()
+        if self._is_auth_error(data):
+            return "auth", None, msg or code
+        if self._is_risk_error(data):
+            return "risk", None, f"[{code}] {msg}".strip() if msg else f"[{code}]"
+        if code != "0000" or not isinstance(data.get("data"), dict):
+            return "fail", None, f"[{code}] {msg or '日历查询失败'}"
+        return "ok", self._extract_today_signed(data["data"]), ""
+
+    def _parse_clock_response(self, data, err):
+        if err or not isinstance(data, dict):
+            return "error", f"请求失败 ({err or '响应异常'})"
 
         code = str(data.get("code") or "")
         msg = str(data.get("message") or data.get("msg") or "").strip()
         if code == "0000":
             reward_map = dict(self.REWARD_TYPE_PAIRS)
-            rewards = (data.get("data") or {}).get("reward_info") or []
+            inner = data.get("data") if isinstance(data.get("data"), dict) else {}
+            rewards = inner.get("reward_info") if isinstance(inner.get("reward_info"), list) else []
             parts = []
             for item in rewards:
                 if not isinstance(item, dict):
@@ -399,151 +589,63 @@ class LongforCheckIn:
                 rtype = reward_map.get(item.get("reward_type"), f"类型{item.get('reward_type')}")
                 tag = "(连签)" if item.get("sign_type") == 20 else ""
                 parts.append(f"+{item.get('reward_num', 0)}{rtype}{tag}")
-            detail = " / ".join(parts) if parts else "已到账"
-            return "ok", f"签到成功 ({detail})"
-        if self._is_auth_error(data):
-            return "auth", f"登录已失效，请重新在{channel_label}用 Surge 抓包 ({msg or code})"
-        if self._is_risk_error(data):
-            return "risk", f"触发顶象风控 [{code}]，请暂停脚本并去{channel_label}手动签到后重抓"
-        if any(kw in msg for kw in self.ALREADY_SIGNED_KEYWORDS):
-            return "ok", f"今日已签到 ({msg})"
-        return "fail", f"失败 ([{code}] {msg or '未知错误'})"
+            result = ("ok", f"签到成功 ({' / '.join(parts)})") if parts else ("ok_no_detail", "签到成功")
+        elif self._is_auth_error(data):
+            result = ("auth", f"登录已失效，请在微信小程序「龙湖天街」用 Surge 重新抓包 ({msg or code})")
+        elif self._is_risk_error(data):
+            result = ("risk", f"触发风控 [{code}]，请暂停脚本并去微信小程序手动签到 ({msg or '需要人工核实'})")
+        elif any(kw in msg for kw in self.ALREADY_SIGNED_KEYWORDS):
+            result = ("ok", f"今日已签到 ({msg})")
+        else:
+            result = ("fail", f"失败 ([{code}] {msg or '未知错误'})")
+        return result
 
-    def do_sign(self):
+    def do_mini_sign(self):
+        state, signed, state_err = self.query_sign_state()
+        precheck_messages = {
+            "auth": ("auth", f"登录已失效，请在微信小程序「龙湖天街」用 Surge 重新抓包 ({state_err})"),
+            "risk": ("risk", f"日历查询触发风控 {state_err}，未发送签到请求，请去微信小程序核实"),
+            "error": ("error", f"签到日历查询失败 ({state_err})，未发送签到请求"),
+        }
+        if state in precheck_messages:
+            return precheck_messages[state]
+        if signed is True:
+            return "ok", "今日已签到 (日历确认)"
+
         data, err = self._request_json(
             "POST",
             self.CLOCK_URL,
             headers=self._sign_headers(),
             json={"activity_no": self.sign_activity_no},
         )
-        return self._parse_clock_response(data, err, "龙湖 App")
+        status, sign_msg = self._parse_clock_response(data, err)
+        if status in ("ok", "auth", "risk"):
+            return status, sign_msg
 
-    def do_mini_sign(self):
-        mini_ut = str(self.mini.get("usertoken") or self.mini.get("x-lf-usertoken") or "").strip()
-        if not mini_ut:
-            return "skip", "未抓取小程序 (C2) 凭据，跳过"
-        mini_act = str(
-            self.mini.get("sign_activity_no")
-            or os.getenv("LONGFOR_MINI_SIGN_ACTIVITY_NO")
-            or self.DEFAULT_MINI_SIGN_ACTIVITY_NO
-        ).strip()
-        data, err = self._request_json(
-            "POST",
-            self.CLOCK_URL,
-            session=self.mini_session,
-            headers=self._mini_sign_headers(),
-            json={"activity_no": mini_act},
-        )
-        return self._parse_clock_response(data, err, "微信小程序")
-
-    def _get_lottery_chance(self):
-        data, err = self._request_json(
-            "GET",
-            self.LOTTERY_CHANCE_URL,
-            headers=self._lottery_headers(with_risk=False),
-            params={"component_no": self.lottery_component_no, "activity_no": self.lottery_activity_no},
-        )
-        if err or not data:
-            return 0, err, False
-        if self._is_auth_error(data):
-            return 0, str(data.get("message") or "登录已过期"), True
-        chance = (data.get("data") or {}).get("chance")
-        try:
-            return int(chance or 0), "", False
-        except (TypeError, ValueError):
-            return 0, "", False
-
-    def do_lottery(self):
-        payload = {"component_no": self.lottery_component_no, "activity_no": self.lottery_activity_no}
-        sign_data, sign_err = self._request_json(
-            "POST", self.LOTTERY_SIGN_URL, headers=self._lottery_headers(with_risk=True), json=payload
-        )
-        if sign_err:
-            return f"领取次数失败 ({sign_err})"
-        if self._is_auth_error(sign_data):
-            return f"登录已失效 ({sign_data.get('message') or sign_data.get('code')})"
-        if self._is_risk_error(sign_data):
-            return f"触发顶象风控 [{sign_data.get('code')}]，请去 App 手动操作后重抓"
-
-        chance, chance_err, is_auth = self._get_lottery_chance()
-        if is_auth:
-            return f"登录已失效 ({chance_err})"
-        if chance <= 0:
-            return f"今日无剩余抽奖次数 ({chance_err})" if chance_err else "今日无剩余抽奖次数"
-
-        prizes = []
-        stop_note = ""
-        reward_map = dict(self.REWARD_TYPE_PAIRS)
-        for _ in range(self.MAX_DRAW):
-            if chance <= 0:
-                break
-            click_data, click_err = self._request_json(
-                "POST",
-                self.LOTTERY_CLICK_URL,
-                headers=self._lottery_headers(with_risk=True),
-                json={**payload, "batch_no": ""},
-            )
-            if click_err:
-                stop_note = click_err
-                break
-            if self._is_auth_error(click_data):
-                stop_note = "登录已失效"
-                break
-            if self._is_risk_error(click_data):
-                stop_note = f"触发风控 [{click_data.get('code')}]"
-                break
-            if str(click_data.get("code") or "") == "0000" and isinstance(click_data.get("data"), dict):
-                d = click_data["data"]
-                pname = str(d.get("prize_name") or "未知奖品").strip()
-                num = d.get("reward_num")
-                unit = reward_map.get(d.get("reward_type"), "")
-                prizes.append(f"{pname} +{num}{unit}" if num is not None and num != "" else pname)
-            else:
-                stop_note = str(click_data.get("message") or click_data.get("code") or "抽奖中止")
-                break
-            time.sleep(1.5)
-            chance, _, _ = self._get_lottery_chance()
-
-        if prizes:
-            summary = f"抽奖 {len(prizes)} 次 ({'；'.join(prizes)})"
-            outcome = f"{summary} [提示: {stop_note}]" if stop_note else summary
-        else:
-            outcome = f"抽奖失败 ({stop_note or '未中奖或已结束'})"
-        return outcome
+        _, after_signed, _ = self.query_sign_state()
+        if after_signed is True:
+            return "ok", "签到成功 (日历确认)"
+        if status == "ok_no_detail":
+            return "ok", "签到成功 (已到账)"
+        return status, sign_msg
 
     def run(self):
-        has_app = bool(self.usertoken)
-        has_mini = bool(str(self.mini.get("usertoken") or self.mini.get("x-lf-usertoken") or "").strip())
-        if not has_app and not has_mini:
-            return "签到失败: 缺少 App(L0) 和小程序(C2) 凭据，请使用 Surge 抓包模块获取并写入 LONGFOR_COOKIE"
+        if self.is_legacy_app_only:
+            return "签到跳过: 当前凭据仅含龙湖 App(L0) 通道（已移除 App 签到），请打开微信小程序「龙湖天街」→「日日签」用 Surge 重新抓包"
+        if not self.usertoken:
+            return "签到失败: 缺少微信小程序(C2)凭据，请打开微信小程序「龙湖天街」→「日日签」使用 Surge 抓包模块获取并写入 LONGFOR_COOKIE"
 
         rows = []
         if self.name:
             rows.append(("账号备注", self.name))
 
-        app_blocked = False
-        if "sign" in self.tasks:
-            if has_app:
-                status, sign_msg = self.do_sign()
-                rows.append(("App签到(L0)", sign_msg))
-                app_blocked = status in ("auth", "risk")
-            else:
-                rows.append(("App签到(L0)", "未抓取 App(L0) 凭据，跳过"))
+        refresh_msg = self.refresh_login_token()
+        rows.append(("Token续期", refresh_msg))
 
-        if "lottery" in self.tasks and has_app and not app_blocked:
-            time.sleep(1)
-            rows.append(("App幸运抽奖", self.do_lottery()))
+        _, sign_msg = self.do_mini_sign()
+        rows.append(("小程序签到(C2)", sign_msg))
 
-        if "mini_sign" in self.tasks:
-            if has_mini:
-                if has_app:
-                    time.sleep(1)
-                _, mini_msg = self.do_mini_sign()
-                rows.append(("小程序签到(C2)", mini_msg))
-            elif not has_app:
-                rows.append(("小程序签到(C2)", "未抓取小程序(C2) 凭据，跳过"))
-
-        return "\n".join(f"{name}: {value}" for name, value in rows)
+        return "\n".join(f"{label}: {value}" for label, value in rows)
 
 
 def parse_max_retries():
@@ -563,7 +665,6 @@ def load_accounts():
         or ""
     ).strip()
     default_proxy = (os.getenv("LONGFOR_PROXY") or os.getenv("longfor_proxy") or "").strip()
-    default_tasks = (os.getenv("LONGFOR_TASKS") or os.getenv("longfor_tasks") or "").strip()
     if not raw:
         return []
 
@@ -572,7 +673,6 @@ def load_accounts():
             return {
                 "auth": item,
                 "proxy": str(item.get("proxy", "")).strip() or default_proxy,
-                "tasks": item.get("tasks") or default_tasks,
             }
         text = str(item).strip()
         if not text:
@@ -584,7 +684,7 @@ def load_accounts():
                     return _normalize_item(parsed)
             except json.JSONDecodeError:
                 pass
-        return {"auth": {"usertoken": text}, "proxy": default_proxy, "tasks": default_tasks}
+        return {"auth": {"usertoken": text}, "proxy": default_proxy}
 
     if raw.startswith(("[", "{")):
         try:
@@ -625,7 +725,6 @@ def main():
         try:
             res = LongforCheckIn(
                 acc["auth"],
-                tasks=acc["tasks"],
                 proxy=acc["proxy"],
                 max_retries=max_retries,
             ).run()
@@ -637,7 +736,7 @@ def main():
         results.append(block)
 
     content = "\n\n".join(results)
-    title = os.getenv("LONGFOR_NOTIFY_TITLE", "龙湖每日签到").strip() or "龙湖每日签到"
+    title = os.getenv("LONGFOR_NOTIFY_TITLE", "龙湖小程序每日签到").strip() or "龙湖小程序每日签到"
     send_notification(title, content)
 
 

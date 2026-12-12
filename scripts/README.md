@@ -23,7 +23,6 @@
 | [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `0 5 0 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_sgcc.py`](./ql_sgcc.py) | 网上国网每日签到 | `0 5 0 * * *` | `SGCC_ACCOUNT`（必填，`手机号#密码`，免抓包）、`SGCC_SMS`（首次新设备验证时填 6 位验证码）、`SGCC_STATE_FILE` / `SGCC_PROXY` / `SGCC_RETRY` / `SGCC_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -86,9 +85,6 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # QQ 音乐
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_qqmusic.py
-
-# 网上国网
-ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_sgcc.py
 ```
 
 ## 环境变量说明
@@ -288,16 +284,6 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`QQMUSIC_TASKS`**（可选）：默认 `lvz,coin,lottery`（绿钻成长值签到、金币中心签到领奖、金币抽奖签到与每日抽奖）。
 - **`QQMUSIC_STATE_FILE`** / **`QQMUSIC_PROXY`** / **`QQMUSIC_RETRY`**（默认 `3`）/ **`QQMUSIC_NOTIFY_TITLE`**（可选）。
 
-### `ql_sgcc.py`
-
-- **账号密码配置**（免抓包，任选其一，均完整支持密码中含 `#` / `&` / 特殊符号）：
-  - **推荐（分开填）**：`SGCC_PHONE` + `SGCC_PASSWORD`；
-  - **JSON 数组**：`SGCC_ACCOUNT` 填 `[{"phone": "13800138000", "password": "My#&Password!", "sms": "", "name": "主号"}]`；
-  - **快捷格式**：`SGCC_ACCOUNT` 填 `手机号#密码`（多账号换行或青龙多条同名变量自动区分）；
-  - 会话凭证与设备指纹持久化到本地 `.ql_sgcc_state.json`（权限 `600`），到期自动重登；
-  - **首次新设备验证**：若首次运行触发 `4006`，脚本会自动发送短信验证码，15 分钟内将收到的 6 位验证码填入 **`SGCC_SMS`**（或对应账号 JSON 的 `sms` 字段）后手动再运行一次即可完成认证（之后删除 `SGCC_SMS` 即可）。
-- **`SGCC_STATE_FILE`** / **`SGCC_PROXY`**（建议国内直连，境外代理易触发 `RK001` 风控）/ **`SGCC_RETRY`**（默认 `3`）/ **`SGCC_NOTIFY_TITLE`**（可选）。
-
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`，并在检测到推送子线程 `SSLError`/超时等异常时自动按 `3s / 6s / 12s` 重试且不打印含 Bot Token 的原始堆栈）：
@@ -306,7 +292,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 17 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块；注：**网上国网**为账密自动登录，无需抓包）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 17 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -336,5 +322,5 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 
 - 所有脚本仅向对应站点官方域名发起请求，不向任何第三方服务外发 Cookie 或 Token。
 - Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数。
-- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、网上国网）默认以 `0600` 权限写入脚本同目录。
+- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

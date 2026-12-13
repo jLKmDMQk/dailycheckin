@@ -23,6 +23,7 @@
 | [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `0 5 0 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_geely_galaxy.py`](./ql_geely_galaxy.py) | 吉利银河每日签到 | `0 5 0 * * *` | `GEELY_GALAXY_TOKEN`（必填，兼容 `jlyh`，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期持久化）、`GEELY_GALAXY_STATE_FILE` / `GEELY_GALAXY_PROXY` / `GEELY_GALAXY_RETRY` / `GEELY_GALAXY_NOTIFY_TITLE`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -85,6 +86,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # QQ 音乐
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_qqmusic.py
+
+# 吉利银河
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_geely_galaxy.py
 ```
 
 ## 环境变量说明
@@ -283,6 +287,14 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`QQMUSIC_TASKS`**（可选）：默认 `lvz,coin,lottery`（绿钻成长值签到、金币中心签到领奖、金币抽奖签到与每日抽奖）。
 - **`QQMUSIC_STATE_FILE`** / **`QQMUSIC_PROXY`** / **`QQMUSIC_RETRY`**（默认 `3`）/ **`QQMUSIC_NOTIFY_TITLE`**（可选）。
 
+### `ql_geely_galaxy.py`
+
+- **`GEELY_GALAXY_TOKEN`**（必填，同时兼容 `GEELY_GALAXY_COOKIE`、`JLYH_TOKEN`、`jlyh`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（自动提取 `refreshToken`、`deviceSN` 及设备信息头）；
+  - 手动配置同时支持 JSON 数组 `[{"refreshToken": "...", "deviceSN": "..."}]` 或社区 `jlyh` 格式 `refreshToken值&deviceSN值`（多账号用换行或 `@@` 分隔）；
+  - 脚本通过标准阿里云网关 `X-Ca-Signature` 本地签名，先换取短期 `token` 再执行签到和可用积分查询，若服务端下发新的 `refreshToken` 会自动持久化到 `.ql_geely_galaxy_state.json`（权限 `600`）；复用同一 `deviceSN` 不会顶掉手机 App 登录态。
+- **`GEELY_GALAXY_STATE_FILE`** / **`GEELY_GALAXY_PROXY`** / **`GEELY_GALAXY_RETRY`**（默认 `3`）/ **`GEELY_GALAXY_NOTIFY_TITLE`**（可选）。
+
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`，并在检测到推送子线程 `SSLError`/超时等异常时自动按 `3s / 6s / 12s` 重试且不打印含 Bot Token 的原始堆栈）：
@@ -291,7 +303,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 17 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 18 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -316,10 +328,11 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | QQ 音乐 | `QQMUSIC_COOKIE` | 打开 QQ 音乐 App 进「我的 → 会员 → 每日签到」或「金币中心 → 每日签到」（自动附带 `refresh_key`） |
 | 小米商城 | `MISHOP_COOKIE` | 打开小米商城 App 进「我的 → 每日签到」点一次签到 |
 | 小米有品 | `YOUPIN_COOKIE` | 打开小米有品 App 进「我的 → 红包 / 签到有礼」停留 1 秒 |
+| 吉利银河 | `GEELY_GALAXY_TOKEN` | 打开吉利银河 App（等待 token 自动刷新 `/api/v1/login/refresh` 触发，或退出后重新登录一次即可自动抓取 `refreshToken` + `deviceSN`） |
 
 ## 安全说明
 
 - 所有脚本仅向对应站点官方域名发起请求，不向任何第三方服务外发 Cookie 或 Token。
 - Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数。
-- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐）默认以 `0600` 权限写入脚本同目录。
+- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、吉利银河）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

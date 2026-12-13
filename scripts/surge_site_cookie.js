@@ -17,13 +17,14 @@
  *   - qqmusic      -> QQMUSIC_COOKIE      (QQ 音乐)
  *   - mishop       -> MISHOP_COOKIE       (小米商城)
  *   - youpin       -> YOUPIN_COOKIE       (小米有品)
+ *   - geelygalaxy  -> GEELY_GALAXY_TOKEN  (吉利银河)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/qqmusic/mishop/youpin)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/qqmusic/mishop/youpin/geelygalaxy)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -768,6 +769,56 @@
           coreKey: serviceToken,
           richness: 1 + (youpinSession ? 1 : 0) + (distinctId ? 1 : 0),
           status: `serviceToken: ✅ | session: ${youpinSession ? "✅" : "⚠️"}`,
+        };
+      },
+    },
+    geelygalaxy: {
+      title: "吉利银河",
+      envName: "GEELY_GALAXY_TOKEN",
+      remarks: "吉利银河自动抓取",
+      extract() {
+        const qs = parseQuery(url);
+        const respJson = hasResponse ? parseJsonSafe(respBody) : null;
+        const respData = respJson && typeof respJson.data === "object" ? respJson.data : null;
+        const dto = respData && typeof respData.centerTokenDto === "object" ? respData.centerTokenDto : null;
+
+        const refreshToken = String(
+          (dto && dto.refreshToken) ||
+            (respData && respData.refreshToken) ||
+            qs.refreshToken ||
+            ""
+        ).trim();
+        const deviceSN = pickHeader("deviceSN") || pickHeader("gl_dev_id") || "";
+        if (!refreshToken || !deviceSN) return null;
+
+        const appVersion = pickHeader("appVersion") || pickHeader("gl_app_version") || "";
+        const platform = pickHeader("platform") || pickHeader("gl_dev_platform") || "";
+        const devModel = pickHeader("gl_dev_model") || "";
+        const devBrand = pickHeader("gl_dev_brand") || "";
+        const osVersion = pickHeader("gl_os_version") || "";
+        const appBuild = pickHeader("gl_app_build") || "";
+
+        const userDto = respData && typeof respData.userInfo === "object" ? respData.userInfo : respData;
+        const userId = String((userDto && (userDto.userId || userDto.id || userDto.uid)) || "").trim();
+        const nick = String((userDto && (userDto.nickName || userDto.nickname || userDto.userName)) || "").trim();
+
+        const entry = { refreshToken, deviceSN };
+        if (nick) entry.name = nick;
+        if (appVersion) entry.appVersion = appVersion;
+        if (platform) entry.platform = platform;
+        if (devModel) entry.devModel = devModel;
+        if (devBrand) entry.devBrand = devBrand;
+        if (osVersion) entry.osVersion = osVersion;
+        if (appBuild) entry.appBuild = appBuild;
+
+        const fromResp = Boolean(dto && dto.refreshToken);
+        return {
+          value: JSON.stringify([entry]),
+          coreKey: `${deviceSN}:${refreshToken}`,
+          accountKey: userId || deviceSN,
+          remarks: nick ? `吉利银河 - ${nick}` : "",
+          richness: (fromResp ? 3 : 1) + (appVersion ? 1 : 0) + (platform ? 1 : 0),
+          status: `deviceSN: ✅ | refreshToken: ${fromResp ? "最新响应 ✅" : "请求参数 ✅"}`,
         };
       },
     },

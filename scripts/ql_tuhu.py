@@ -394,6 +394,15 @@ class TuhuCheckIn:
         mobile = self._mask_mobile(info.get("mobile"))
         return nickname, mobile, "", False
 
+    @staticmethod
+    def _to_optional_int(value):
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
     def get_sign_info(self, channel):
         data, err, is_auth = self._api_post(self.EP_SIGN_INFO, {"channel": channel}, channel=channel)
         if is_auth:
@@ -408,7 +417,8 @@ class TuhuCheckIn:
             {
                 "signed": bool(info.get("signInStatus", False)),
                 "integral": self._to_int(info.get("userIntegral"), 0),
-                "continuous_days": info.get("continuousDays"),
+                "cycle_days": self._to_optional_int(info.get("continuousDays")),
+                "total_days": self._to_optional_int(info.get("totalContinuousDays")),
             },
             "",
             False,
@@ -417,26 +427,45 @@ class TuhuCheckIn:
     def submit_sign(self, channel):
         data, err, is_auth = self._api_post(self.EP_SIGN_SUBMIT, {"channel": channel}, channel=channel)
         if is_auth:
-            return False, err, 0, None, True
+            return False, err, 0, None, None, True
         if not data:
-            return False, err, 0, None, False
+            return False, err, 0, None, None, False
         if data.get("code") == self.OK_CODE:
             result = data.get("data") or {}
             reward = self._to_int(result.get("rewardIntegral"), 0)
-            days = result.get("continuousDays")
-            return True, "签到成功", reward, days, False
+            cycle_days = self._to_optional_int(result.get("continuousDays"))
+            total_days = self._to_optional_int(result.get("totalContinuousDays"))
+            return True, "签到成功", reward, cycle_days, total_days, False
         msg = str(data.get("message") or data.get("msg") or f"签到失败 (code={data.get('code')})").strip()
         if any(kw in msg for kw in self.ALREADY_SIGNED_KEYWORDS):
-            return True, "今日已签到", 0, None, False
-        return False, msg, 0, None, False
+            return True, "今日已签到", 0, None, None, False
+        return False, msg, 0, None, None, False
+
+    @staticmethod
+    def _format_streak(total_days, cycle_days):
+        if total_days is not None and cycle_days is not None:
+            return f"累计连续 {total_days} 天 (本轮 {cycle_days}/7 天)"
+        if total_days is not None:
+            return f"累计连续 {total_days} 天"
+        if cycle_days is not None:
+            return f"本轮 {cycle_days}/7 天"
+        return ""
 
     def run_channel(self, channel):
         info, info_err, is_auth = self.get_sign_info(channel)
         if is_auth:
-            return {"ok": False, "auth_error": True, "msg": info_err, "integral": None, "days": None}
+            return {
+                "ok": False,
+                "auth_error": True,
+                "msg": info_err,
+                "integral": None,
+                "cycle_days": None,
+                "total_days": None,
+            }
 
         before_integral = info["integral"] if info else None
-        days = info.get("continuous_days") if info else None
+        cycle_days = info.get("cycle_days") if info else None
+        total_days = info.get("total_days") if info else None
 
         if info and info["signed"]:
             return {
@@ -444,22 +473,35 @@ class TuhuCheckIn:
                 "auth_error": False,
                 "msg": "今日已签到",
                 "integral": before_integral,
-                "days": days,
+                "cycle_days": cycle_days,
+                "total_days": total_days,
             }
 
-        ok, sign_msg, reward, sign_days, is_auth = self.submit_sign(channel)
+        ok, sign_msg, reward, sign_cycle_days, sign_total_days, is_auth = self.submit_sign(channel)
         if is_auth:
-            return {"ok": False, "auth_error": True, "msg": sign_msg, "integral": before_integral, "days": days}
+            return {
+                "ok": False,
+                "auth_error": True,
+                "msg": sign_msg,
+                "integral": before_integral,
+                "cycle_days": cycle_days,
+                "total_days": total_days,
+            }
 
-        days = sign_days if sign_days is not None else days
+        if sign_cycle_days is not None:
+            cycle_days = sign_cycle_days
+        if sign_total_days is not None:
+            total_days = sign_total_days
         after_integral = before_integral
         if ok:
             time.sleep(1)
             after_info, _, _ = self.get_sign_info(channel)
             if after_info:
                 after_integral = after_info["integral"]
-                if days is None:
-                    days = after_info.get("continuous_days")
+                if after_info.get("cycle_days") is not None:
+                    cycle_days = after_info["cycle_days"]
+                if after_info.get("total_days") is not None:
+                    total_days = after_info["total_days"]
                 if reward == 0 and before_integral is not None and after_integral > before_integral:
                     reward = after_integral - before_integral
             if sign_msg == "签到成功" and reward > 0:
@@ -472,7 +514,8 @@ class TuhuCheckIn:
             "auth_error": False,
             "msg": sign_msg,
             "integral": after_integral,
-            "days": days,
+            "cycle_days": cycle_days,
+            "total_days": total_days,
         }
 
     def run(self):
@@ -491,7 +534,7 @@ class TuhuCheckIn:
             rows.append(("账号手机", mobile))
 
         latest_integral = None
-        latest_days = None
+        channel_streaks = []
         for idx, channel in enumerate(self.channels):
             if idx > 0:
                 time.sleep(1)
@@ -500,13 +543,18 @@ class TuhuCheckIn:
                 return f"签到失败: {res['msg']}"
             label = "签到结果" if len(self.channels) == 1 else f"签到结果({channel})"
             rows.append((label, res["msg"]))
-            if res["days"] is not None:
-                latest_days = res["days"]
+            streak_text = self._format_streak(res["total_days"], res["cycle_days"])
+            if streak_text:
+                channel_streaks.append((channel, streak_text))
             if res["integral"] is not None:
                 latest_integral = res["integral"]
 
-        if latest_days is not None:
-            rows.append(("连续签到", f"已连续签到 {latest_days} 天"))
+        if channel_streaks:
+            unique_texts = {text for _, text in channel_streaks}
+            if len(unique_texts) == 1:
+                rows.append(("连续签到", channel_streaks[0][1]))
+            else:
+                rows.append(("连续签到", " | ".join(f"{ch}: {text}" for ch, text in channel_streaks)))
         if latest_integral is not None:
             cash = latest_integral / 100
             rows.append(("当前积分", f"{latest_integral} 分 (约可抵现 {cash:.2f} 元)"))

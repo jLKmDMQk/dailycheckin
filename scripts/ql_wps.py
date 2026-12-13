@@ -245,6 +245,11 @@ class WPSCheckIn:
     TASK_SIGN_IN_URL = "https://personal-bus.wps.cn/sign_in/v1/sign_in"
     APPLET_INFO_URL = "https://personal-bus.wps.cn/activity/clock_in/v1/info"
     APPLET_CLOCK_IN_URL = "https://personal-bus.wps.cn/activity/clock_in/v1/clock_in"
+    APPLET_REWARD_URL = "https://personal-bus.wps.cn/activity/clock_in/v1/reward"
+    APPLET_CONF_URL = (
+        "https://personal-act.wpscdn.cn/srcapi/act/rubik-service/"
+        "honeycomb-adapter/client/module-info?pid=113&mg_id=47736&id=48312"
+    )
     CLOCK_USER_URL = "https://vipapi.wps.cn/wps_clock/v2/user"
 
     APPLET_DEFAULT_SKEY = "06196ab4da15c09a3aaee610162ca56f"
@@ -436,51 +441,144 @@ class WPSCheckIn:
         return None, str(data.get("msg") or "账号验证失败"), False
 
     @classmethod
-    def _build_applet_sign(cls, body_dict, s_key):
+    def _build_applet_sign(cls, body_dict, s_key, hmac_secret=None):
         sorted_body = {k: body_dict[k] for k in sorted(body_dict)}
         body_str = json.dumps(sorted_body, ensure_ascii=False, separators=(",", ":"))
-        md5_body = hashlib.md5(body_str.encode("utf-8")).hexdigest()
+        md5_body = hashlib.md5(body_str.encode()).hexdigest()
         utc_time = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
+        secret = str(hmac_secret or cls.APPLET_HMAC_SECRET)
         sig = hmac.new(
-            cls.APPLET_HMAC_SECRET.encode("utf-8"),
+            secret.encode(),
             f"{s_key}{md5_body}{utc_time}".encode(),
             hashlib.sha256,
         ).hexdigest()
         return body_str, sig, utc_time
 
-    def run_applet_sign(self):
-        s_key = self.APPLET_DEFAULT_SKEY
-        continuous_days = None
-        info_data, info_err = self._request_json("GET", self.APPLET_INFO_URL)
-        if not info_err and info_data and info_data.get("result") == "ok":
-            d = info_data.get("data") or {}
-            s_key = str(d.get("s_key") or s_key)
-            continuous_days = d.get("continuous_days")
-
-        body_str, sig, utc_time = self._build_applet_sign({"client_type": 1}, s_key)
+    def _applet_base_headers(self):
         headers = {
-            "signature": sig,
-            "Date": utc_time,
-            "Content-Type": "application/json",
+            "Origin": None,
             "User-Agent": self.WXAPP_UA,
             "Referer": self.WXAPP_REFERER,
         }
-        if self.csrf:
-            headers["x-csrftoken"] = self.csrf
+        bus_csrf = str(self.cookie_dict.get("csrf") or self.csrf or "").strip()
+        if bus_csrf:
+            headers["X-CSRFToken"] = bus_csrf
+        return headers
+
+    def _fetch_applet_hmac_secret(self):
+        data, err = self._request_json(
+            "GET",
+            self.APPLET_CONF_URL,
+            headers={"Origin": None, "User-Agent": self.WXAPP_UA, "Referer": self.WXAPP_REFERER},
+        )
+        if not err and data and data.get("result") == "ok":
+            ss = (((data.get("data") or {}).get("value") or {}).get("ss") or "").strip()
+            if ss:
+                return ss
+        return self.APPLET_HMAC_SECRET
+
+    def _fetch_applet_info(self):
+        data, err = self._request_json(
+            "GET",
+            self.APPLET_INFO_URL,
+            params={"client_type": 1, "page_index": 0, "page_size": 10},
+            headers=self._applet_base_headers(),
+        )
+        if err or not data or data.get("result") != "ok":
+            return None, err or str((data or {}).get("msg") or "")
+        payload = data.get("data")
+        return (payload if isinstance(payload, dict) else {}), ""
+
+    @staticmethod
+    def _extract_continuous_days(payload):
+        if not isinstance(payload, dict):
+            return None
+        raw = payload.get("continuous_days")
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            return raw
+        return None
+
+    def _claim_applet_rewards(self, reward_items, s_key, hmac_secret):
+        if not isinstance(reward_items, list):
+            return []
+        claimed = []
+        base_headers = self._applet_base_headers()
+        for rw in reward_items[:5]:
+            if not isinstance(rw, dict) or rw.get("reward_status") != 1:
+                continue
+            reward_id = rw.get("reward_id")
+            clock_in_time = rw.get("clock_in_time")
+            if reward_id is None or clock_in_time is None:
+                continue
+            body_str, sig, utc_time = self._build_applet_sign(
+                {"client_type": 1, "clock_in_time": clock_in_time, "reward_id": reward_id},
+                s_key,
+                hmac_secret,
+            )
+            headers = {
+                **base_headers,
+                "signature": sig,
+                "Date": utc_time,
+                "Content-Type": "application/json",
+            }
+            res, err = self._request_json("POST", self.APPLET_REWARD_URL, headers=headers, data=body_str)
+            if not err and res and res.get("result") == "ok" and (res.get("data") or {}).get("reward_status") is True:
+                name = str(rw.get("sku_name") or rw.get("mb_name") or "奖励").strip()
+                claimed.append(name)
+        return claimed
+
+    def run_applet_sign(self):
+        s_key = self.APPLET_DEFAULT_SKEY
+        pre_days = None
+        reward_items = []
+        info_d, _ = self._fetch_applet_info()
+        if info_d is not None:
+            s_key = str(info_d.get("s_key") or s_key)
+            pre_days = self._extract_continuous_days(info_d)
+            reward_items = ((info_d.get("reward_list") or {}).get("list")) or []
+
+        hmac_secret = self._fetch_applet_hmac_secret()
+        body_str, sig, utc_time = self._build_applet_sign({"client_type": 1}, s_key, hmac_secret)
+        headers = {
+            **self._applet_base_headers(),
+            "signature": sig,
+            "Date": utc_time,
+            "Content-Type": "application/json",
+        }
 
         data, err = self._request_json("POST", self.APPLET_CLOCK_IN_URL, headers=headers, data=body_str)
         if err:
             return f"失败 ({err})"
+
+        status = ""
         if data.get("result") == "ok":
-            days_note = f" (连续 {continuous_days + 1} 天)" if isinstance(continuous_days, int) else ""
-            return f"打卡成功{days_note}"
-        msg = str(data.get("msg") or "")
-        if any(kw in msg.lower() for kw in ("clocked", "已签到", "已打卡", "duplicate")):
-            days_note = f" (连续 {continuous_days} 天)" if isinstance(continuous_days, int) else ""
-            return f"今日已打卡{days_note}"
-        if self._is_auth_error(data):
-            return "登录失效 (缺少有效 wps_sid)"
-        return f"失败 ({msg or data.get('result')})"
+            days = self._extract_continuous_days(data.get("data"))
+            if not days:
+                post_d, _ = self._fetch_applet_info()
+                if post_d is not None:
+                    s_key = str(post_d.get("s_key") or s_key)
+                    days = self._extract_continuous_days(post_d)
+                    post_rewards = ((post_d.get("reward_list") or {}).get("list")) or []
+                    if post_rewards:
+                        reward_items = post_rewards
+                elif pre_days is not None:
+                    days = pre_days + 1
+            days_note = f" (连续 {days} 天)" if isinstance(days, int) and days > 0 else ""
+            status = f"打卡成功{days_note}"
+        else:
+            msg = str(data.get("msg") or "")
+            if any(kw in msg.lower() for kw in ("clocked", "已签到", "已打卡", "duplicate")):
+                days_note = f" (连续 {pre_days} 天)" if isinstance(pre_days, int) and pre_days > 0 else ""
+                status = f"今日已打卡{days_note}"
+            elif self._is_auth_error(data):
+                return "登录失效 (缺少有效 wps_sid)"
+            else:
+                return f"失败 ({msg or data.get('result')})"
+
+        claimed = self._claim_applet_rewards(reward_items, s_key, hmac_secret)
+        if claimed:
+            status = f"{status}；领取昨日奖励: {'、'.join(claimed)}"
+        return status
 
     def _discover_portals(self):
         portals = {}

@@ -193,7 +193,7 @@ class EnShanCheckIn:
             item = chunk.strip()
             if "=" in item:
                 ck_k, ck_v = item.split("=", 1)
-                self.session.cookies.set(ck_k.strip(), ck_v.strip(), domain=".right.com.cn")
+                self.session.cookies.set(ck_k.strip(), ck_v.strip(), domain="www.right.com.cn", path="/")
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
 
@@ -226,8 +226,30 @@ class EnShanCheckIn:
 
     @staticmethod
     def _strip_tags(html):
-        text = re.sub(r"<[^>]+>", " ", str(html or ""))
+        cleaned = re.sub(r"<(script|style)\b[^>]*>[\s\S]*?</\1>", " ", str(html or ""), flags=re.IGNORECASE)
+        text = re.sub(r"<[^>]+>", " ", cleaned)
         return re.sub(r"\s+", " ", text).strip()
+
+    @classmethod
+    def _extract_discuz_message(cls, html):
+        raw = str(html or "")
+        for pattern in (
+            r"""<div[^>]*\bid=["']messagetext["'][^>]*>([\s\S]*?)</div>""",
+            r"""<div[^>]*\bclass=["'][^"']*\b(?:alert_error|alert_info|alert_right)\b[^"']*["'][^>]*>([\s\S]*?)</div>""",
+        ):
+            matched = re.search(pattern, raw, re.IGNORECASE)
+            if matched:
+                msg = cls._strip_tags(matched.group(1))
+                msg = re.sub(
+                    r"(?:如果您的浏览器没有自动跳转[，,]?请点击此链接|点击这里返回上一页|\[?\s*点击这里返回上一页\s*\]?).*$",
+                    "",
+                    msg,
+                ).strip()
+                if msg:
+                    return msg[:160]
+        body_match = re.search(r"<body\b[^>]*>([\s\S]*?)</body>", raw, re.IGNORECASE)
+        fallback_src = body_match.group(1) if body_match else raw
+        return cls._strip_tags(fallback_src)[:160]
 
     @staticmethod
     def _decode_response(response):
@@ -312,7 +334,10 @@ class EnShanCheckIn:
             return f"触发网站防火墙或访问限制 (HTTP {response.status_code})，请检查当前网络/代理环境"
         if response.status_code >= 400:
             return f"页面请求失败 (HTTP {response.status_code})"
-        if html and len(html) < 2000 and ("window.onload=setTimeout" in html or "_cf_chl_opt" in html):
+        if html and (
+            "window._waf_is_mobile" in html
+            or (len(html) < 2000 and ("window.onload=setTimeout" in html or "_cf_chl_opt" in html))
+        ):
             return "触发网站安全验证，请检查当前网络/代理环境"
         return None
 
@@ -342,8 +367,8 @@ class EnShanCheckIn:
     def _extract_username(cls, html):
         patterns = (
             r"""<a[^>]*class=["'][^"']*\bvwmy\b[^"']*["'][^>]*>(.*?)</a>""",
+            r"""<strong[^>]*class=["'][^"']*\bvwmy\b[^"']*["'][^>]*>\s*<a[^>]*>(.*?)</a>\s*</strong>""",
             r"""<a[^>]*href=["'][^"']*space-uid-\d+[^"']*["'][^>]*>(.*?)</a>""",
-            r"""<strong\s+class=["']vwmy["'][^>]*><a[^>]*>(.*?)</a></strong>""",
         )
         for pattern in patterns:
             matched = re.search(pattern, html, re.IGNORECASE | re.DOTALL)
@@ -398,6 +423,15 @@ class EnShanCheckIn:
             last_err = "未能从页面提取 formhash"
         return None, "", last_err or "无法访问签到页面", False
 
+    @classmethod
+    def _parse_non_json_sign_response(cls, status_code, html):
+        notice = cls._extract_discuz_message(html)
+        if any(kw in notice for kw in ("已签到", "已经签到", "今日已签", "今天已签")):
+            return True, notice, None
+        if any(kw in notice for kw in ("请先登录", "您需要先登录", "尚未登录")):
+            return False, f"Cookie 已失效或未登录 ({notice})", None
+        return False, f"签到响应异常 (HTTP {status_code}): {notice or '非 JSON 响应'}", None
+
     def do_sign(self, formhash):
         headers = {
             "Accept": "application/json, text/javascript, */*; q=0.01",
@@ -411,15 +445,15 @@ class EnShanCheckIn:
         except Exception as exc:
             return False, self._format_error(exc, self.max_retries), None
 
-        blocked = self._check_blocked(resp)
+        html = self._decode_response(resp)
+        blocked = self._check_blocked(resp, html)
         if blocked:
             return False, blocked, None
 
         try:
-            data = resp.json()
+            data = json.loads(html)
         except ValueError:
-            text = self._strip_tags(self._decode_response(resp))[:120]
-            return False, f"签到响应异常 (HTTP {resp.status_code}): {text or '非 JSON 响应'}", None
+            return self._parse_non_json_sign_response(resp.status_code, html)
 
         if not isinstance(data, dict):
             return False, "签到响应格式异常", None

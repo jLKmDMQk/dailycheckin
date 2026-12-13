@@ -133,7 +133,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - `checkin`：APP 签名每日签到 + `all_reward` 奖励查询
   - `extra`：检查并领取连签额外奖励（`extra_reward`）
   - `vip`：查询昵称、值会员等级、当前经验与到期时间
-  - `lottery`：动态抓取免费转盘活动 ID 并抽奖
+  - `lottery`：APP 原生任务抽奖（`POST /task/lottery`，无可用次数自动提示）
 - **`SMZDM_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`SMZDM_NOTIFY_TITLE`**（可选）：通知标题，默认为 `什么值得买每日签到`。
 
@@ -183,18 +183,17 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_bilibili.py`
 
 - **`BILI_COOKIE`**（必填，同时兼容 `BILIBILI_COOKIE`、`BILI_COOKIES`）：
-  - 单账号：登录 [www.bilibili.com](https://www.bilibili.com/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（必须包含 `SESSDATA` 与 `bili_jct`，建议包含 `buvid3`）；
+  - 单账号：登录 [www.bilibili.com](https://www.bilibili.com/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（必须包含 `SESSDATA` 与 `bili_jct`，建议包含 `buvid3`、`buvid4`、`b_nut`）；
   - 多账号：添加多条同名 `BILI_COOKIE`、换行分隔，或填写 JSON 数组（兼容 `dailycheckin` 字段）：
     ```json
     [{"cookie": "SESSDATA=...; bili_jct=...", "coin_num": 5, "silver2coin": false, "proxy": "http://127.0.0.1:7890"}]
     ```
-- **`BILI_TASKS`**（可选）：按需开启任务（逗号分隔），默认 `watch,share,coin,manga,vip,live`（可追加 `silver2coin`）：
+- **`BILI_TASKS`**（可选）：按需开启任务（逗号分隔），默认 `watch,share,coin,manga,vip`（可追加 `silver2coin`）：
   - `watch`：观看热门视频心跳（+5 经验）
   - `share`：分享视频（+5 经验）
   - `coin`：每日投币（配合 `BILI_COIN_NUM`，默认 `0` 避免误扣硬币）
   - `manga`：哔哩哔哩漫画签到
   - `vip`：大会员每日 +10 经验、月度权益自动领取（B币券/会员购券/漫画福利）与大积分签到（非大会员自动跳过）
-  - `live`：直播间签到（官方下线时自动忽略）
   - `silver2coin`：银瓜子兑换硬币（默认关闭，也可设 `BILI_SILVER2COIN=true` 开启）
 - **`BILI_COIN_NUM`**（可选）：每日目标投币数（`0~5`），默认 `0`；设为 `5` 可每日拿满 50 经验。
 - **`BILI_COIN_KEEP`**（可选）：保底保留硬币数，默认 `0`（低于该值停止投币）。
@@ -306,7 +305,7 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 恩山无线论坛 | `ENSHAN_COOKIE` | Safari 登录打开 `https://www.right.com.cn/forum/` |
 | 途虎养车 | `TUHU_TOKEN` | 打开途虎养车 App 或微信小程序进「我的/积分中心」（App/小程序通用） |
 | NGA | `NGA_COOKIE` | 打开 NGA 玩家社区 App 点「任务」，或 Safari 登录 `https://bbs.nga.cn/` |
-| 哔哩哔哩 | `BILI_COOKIE` | B 站 App 点「我的 → 大会员」内嵌页，或 Safari 登录打开 `https://m.bilibili.com/` / `https://www.bilibili.com/` |
+| 哔哩哔哩 | `BILI_COOKIE` | 优先 Safari 登录刷新 `https://www.bilibili.com/`（一次采齐 `buvid3`/`buvid4`/`b_nut` 降低分享 `-403` 风险），也支持 B 站 App「我的 → 大会员」内嵌页 |
 | WPS | `WPS_COOKIE` | Safari 登录打开 `https://account.wps.cn/` 或 `https://vip.wps.cn/`（或 WPS 会员中心/小程序） |
 | 龙湖小程序 | `LONGFOR_COOKIE` | 微信小程序「龙湖天街」→「会员 / 日日签」（进入日历页或点一次签到即可抓 `C2` 凭据） |
 | MacKed | `MACKED_COOKIE` | Safari 登录打开 `https://macked.app/` 刷新首页或点一次签到（自动同步 Cookie + 匹配 UA） |

@@ -8,18 +8,17 @@ cron: 0 5 0 * * *
 环境变量说明:
 1. BILI_COOKIE (必填, 同时兼容 BILIBILI_COOKIE / BILI_COOKIES)
    - 单账号: 登录 https://www.bilibili.com/ 后从浏览器 Network 请求头复制完整 cookie 字符串
-     (必须包含 SESSDATA 与 bili_jct, 建议包含 DedeUserID 与 buvid3)
+     (必须包含 SESSDATA 与 bili_jct, 建议包含 DedeUserID、buvid3、buvid4 与 b_nut)
    - 多账号方式 A (换行或 & 分隔): 每行一个 cookie, 或在青龙面板添加多条同名 BILI_COOKIE
    - 多账号方式 B (JSON 数组, 兼容 dailycheckin 配置):
      [{"cookie": "SESSDATA=...; bili_jct=...", "coin_num": 5, "silver2coin": false, "proxy": "http://127.0.0.1:7890"}]
 2. BILI_TASKS (可选)
-   - 逗号分隔启用任务, 默认 watch,share,coin,manga,vip,live (可追加 silver2coin)
+   - 逗号分隔启用任务, 默认 watch,share,coin,manga,vip (可追加 silver2coin)
    - watch: 观看视频心跳 (+5 经验)
    - share: 分享视频 (+5 经验)
    - coin: 视频投币 (配合 BILI_COIN_NUM 使用, 默认投 0 币避免误扣硬币)
    - manga: 哔哩哔哩漫画签到
    - vip: 大会员每日 +10 经验、月度权益领取 (B币券/会员购券/漫画福利) 与大积分签到 (非大会员自动跳过)
-   - live: 直播间签到 (如官方下线则自动忽略)
    - silver2coin: 银瓜子兑换硬币 (默认关闭, 可在此加入或设 BILI_SILVER2COIN=true)
 3. BILI_COIN_NUM (可选)
    - 每日目标投币数 (0~5), 默认 0 (安全起见默认不自动投币, 设为 5 可每日拿满 50 经验)
@@ -198,7 +197,6 @@ class BiliBiliCheckIn:
     VIP_PRIVILEGE_MY_URL = "https://api.bilibili.com/x/vip/privilege/my"
     VIP_PRIVILEGE_RECEIVE_URL = "https://api.bilibili.com/x/vip/privilege/receive"
     VIP_POINT_SIGN_URL = "https://api.bilibili.com/pgc/activity/score/task/sign"
-    LIVE_SIGN_URL = "https://api.live.bilibili.com/xlive/web-ucenter/v1/sign/DoSign"
     LIVE_SILVER2COIN_URL = "https://api.live.bilibili.com/xlive/revenue/v1/wallet/silver2coin"
     LIVE_WALLET_URL = (
         "https://api.live.bilibili.com/xlive/revenue/v1/wallet/myWallet?need_bp=1&need_metal=1&platform=pc"
@@ -282,8 +280,8 @@ class BiliBiliCheckIn:
         (4, "会员购包邮券"),
         (5, "漫画商城券"),
     )
-    DEFAULT_TASKS = ("watch", "share", "coin", "manga", "vip", "live")
-    VALID_TASKS = ("watch", "share", "coin", "manga", "vip", "live", "silver2coin")
+    DEFAULT_TASKS = ("watch", "share", "coin", "manga", "vip")
+    VALID_TASKS = ("watch", "share", "coin", "manga", "vip", "silver2coin")
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
     COIN_ABORT_CODES = (-101, -102, -104, -111, -403)
     COIN_SKIP_CODES = (-400, 10003, 34002, 34003, 34004, 34005)
@@ -622,14 +620,33 @@ class BiliBiliCheckIn:
             return "今日已完成"
         if not video:
             return "失败 (未获取到候选视频)"
-        payload = {"aid": str(video["aid"]), "bvid": video.get("bvid", ""), "csrf": self.bili_jct}
-        headers = {"Referer": f"https://www.bilibili.com/video/{video.get('bvid', '')}/"}
+        payload = {
+            "aid": str(video["aid"]),
+            "csrf": self.bili_jct,
+            "eab_x": "1",
+            "ramval": str(random.randint(3, 19)),
+            "source": "web_normal",
+            "ga": "1",
+        }
+        headers = {
+            "Referer": f"https://www.bilibili.com/video/{video.get('bvid', '')}/",
+            "Origin": "https://www.bilibili.com",
+        }
         data, err = self._request_json("POST", self.SHARE_ADD_URL, data=payload, headers=headers)
         if err:
             return f"失败 ({err})"
-        if data.get("code") == 0:
-            return f"分享《{video['title'][:24]}》成功"
-        return f"失败 ({data.get('message') or data.get('code')})"
+        code = data.get("code")
+        if code == 0:
+            result = f"分享《{video['title'][:24]}》成功"
+        elif code == -403:
+            missing = [k for k in ("buvid3", "buvid4", "b_nut") if not self.cookie_dict.get(k)]
+            if missing:
+                result = f"跳过 (分享风控 -403，Cookie 缺少 {'/'.join(missing)}，建议更新 Surge 模块后从浏览器重抓)"
+            else:
+                result = "跳过 (触发 B站账号/IP 级分享风控 -403，不影响其他任务)"
+        else:
+            result = f"失败 ({data.get('message') or code})"
+        return result
 
     def _get_video_donated_coins(self, aid):
         data, err = self._request_json("GET", self.ARCHIVE_COINS_URL, params={"aid": str(aid)})
@@ -763,24 +780,6 @@ class BiliBiliCheckIn:
 
         return "；".join(notes) if notes else "今日权益已全部领取"
 
-    def do_live_sign(self):
-        headers = {"Referer": "https://link.bilibili.com/", "Origin": "https://link.bilibili.com"}
-        data, err = self._request_json("GET", self.LIVE_SIGN_URL, headers=headers)
-        if err:
-            return f"失败 ({err})"
-        code = data.get("code")
-        msg = str(data.get("message") or "")
-        if code == 0:
-            d = data.get("data") or {}
-            text = str(d.get("text") or "签到成功").strip()
-            days = d.get("hadSignDays")
-            return f"{text} (本月 {days} 天)" if days is not None else text
-        if code == 1011040 or "已签到" in msg:
-            return "今日已签到"
-        if "下线" in msg:
-            return f"官方已下线 ({msg})"
-        return f"失败 ({msg or code})"
-
     def do_silver2coin(self):
         headers = {"Referer": "https://link.bilibili.com/", "Origin": "https://link.bilibili.com"}
         data, err = self._request_json(
@@ -839,6 +838,8 @@ class BiliBiliCheckIn:
         if "watch" in self.tasks:
             rows.append(("观看视频", self.do_watch(picked, already_done=reward["watch"])))
         if "share" in self.tasks:
+            if "watch" in self.tasks and not reward["watch"] and not reward["share"]:
+                time.sleep(1.5)
             rows.append(("分享视频", self.do_share(picked, already_done=reward["share"])))
         if "coin" in self.tasks:
             rows.append(("投币任务", self.do_coin(nav_info, reward["coins_exp"], videos)))
@@ -846,8 +847,6 @@ class BiliBiliCheckIn:
             rows.append(("漫画签到", self.do_manga_sign()))
         if "vip" in self.tasks:
             rows.append(("大会员任务", self.do_vip_tasks(nav_info)))
-        if "live" in self.tasks:
-            rows.append(("直播签到", self.do_live_sign()))
         if "silver2coin" in self.tasks:
             rows.append(("银瓜子换币", self.do_silver2coin()))
 

@@ -453,11 +453,35 @@ class IqiyiCheckIn:
         err_msg = kv.get("msg") or res.get("errorReason") or f"code={code}"
         return False, err_msg, 0
 
+    @staticmethod
+    def _is_retryable_draw_error(msg):
+        text = str(msg or "")
+        if not text:
+            return False
+        non_retryable = ("登录", "过期", "失效", "用完", "不足", "上限", "未中奖")
+        if any(kw in text for kw in non_retryable):
+            return False
+        retryable = ("失败", "繁忙", "超时", "系统异常", "稍后", "网络异常", "error")
+        return any(kw in text.lower() for kw in retryable)
+
+    def _draw_with_retry(self, check_chance=False):
+        biz_retries = min(self.max_retries, 3)
+        ok, msg, chance = False, "", 0
+        for attempt in range(biz_retries + 1):
+            ok, msg, chance = self._draw_once(check_chance=check_chance)
+            if ok or not self._is_retryable_draw_error(msg) or attempt >= biz_retries:
+                return ok, msg, chance
+            delay = 2 ** (attempt + 1)
+            stage = "查次数" if check_chance else "抽奖"
+            print(f"[业务重试 {attempt + 1}/{biz_retries}] 常规抽奖({stage})返回「{msg}」，{delay}s 后重试")
+            time.sleep(delay)
+        return ok, msg, chance
+
     def draw_lottery(self):
         if not self.p00003:
             return "缺少 P00003，已跳过"
         try:
-            ok, msg, chance = self._draw_once(check_chance=True)
+            ok, msg, chance = self._draw_with_retry(check_chance=True)
         except Exception as exc:
             return self._format_error(exc, self.max_retries)
         if not ok:
@@ -471,7 +495,7 @@ class IqiyiCheckIn:
         for _ in range(min(chance, 10)):
             time.sleep(1)
             try:
-                draw_ok, prize, _ = self._draw_once(check_chance=False)
+                draw_ok, prize, _ = self._draw_with_retry(check_chance=False)
             except Exception as exc:
                 awards.append(self._format_error(exc, self.max_retries))
                 break

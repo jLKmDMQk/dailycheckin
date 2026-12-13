@@ -18,7 +18,7 @@ cron: 0 5 0 * * *
    - 签到 sk 参数, 不填使用内置默认值
 4. SMZDM_TASKS (可选)
    - 逗号分隔启用任务列表, 默认全部启用: checkin,extra,vip,lottery
-   - checkin: 每日签到与奖励查询 | extra: 连签额外奖励 | vip: 账号与会员信息 | lottery: 每日免费转盘抽奖
+   - checkin: 每日签到与奖励查询 | extra: 连签额外奖励 | vip: 账号与会员信息 | lottery: APP 原生任务抽奖 (/task/lottery)
 5. SMZDM_RETRY (可选)
    - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
 6. SMZDM_NOTIFY_TITLE (可选)
@@ -189,12 +189,7 @@ class SmzdmCheckIn:
     EXTRA_REWARD_URL = "https://user-api.smzdm.com/checkin/extra_reward"
     VIP_URL = "https://user-api.smzdm.com/vip"
     CURRENT_USER_URL = "https://zhiyou.m.smzdm.com/user/info/jsonp_get_current"
-    LOTTERY_DRAW_URL = "https://zhiyou.smzdm.com/user/lottery/jsonp_draw"
-    LOTTERY_TOPIC_URLS = (
-        "https://m.smzdm.com/topic/bwrzf5/516lft",
-        "https://m.smzdm.com/topic/zhyzhuanpan/cjzp/",
-    )
-    FALLBACK_LOTTERY_IDS = ("ljX8qVlEA7",)
+    TASK_LOTTERY_URL = "https://user-api.smzdm.com/task/lottery"
 
     DEFAULT_TASKS = ("checkin", "extra", "vip", "lottery")
     SUCCESS_CODES = (None, 0, "0")
@@ -555,43 +550,21 @@ class SmzdmCheckIn:
             rows.append(("会员信息", self._format_error(exc, self.max_retries)))
         return rows
 
-    def _discover_lottery_ids(self):
-        ids = []
-        for topic_url in self.LOTTERY_TOPIC_URLS:
-            try:
-                resp = self._request("GET", topic_url, headers=self._web_headers())
-                text = resp.text
-                matched = re.search(r'\\"hashId\\":\\"([^\\]+)\\"', text, re.IGNORECASE) or re.search(
-                    r'"hashId"\s*:\s*"([^"]+)"', text, re.IGNORECASE
-                )
-                if matched and matched.group(1) not in ids:
-                    ids.append(matched.group(1))
-            except Exception:
-                continue
-        return ids or list(self.FALLBACK_LOTTERY_IDS)
-
     def do_lottery(self):
-        active_ids = self._discover_lottery_ids()
-        outcomes = []
-        for idx, active_id in enumerate(active_ids):
-            if idx > 0:
-                time.sleep(2)
-            callback = f"jQuery34107538452897131465_{int(time.time() * 1000)}"
-            try:
-                resp = self._request(
-                    "GET",
-                    self.LOTTERY_DRAW_URL,
-                    headers=self._web_headers(),
-                    params={"active_id": active_id, "callback": callback},
-                )
-                text = resp.text.strip()
-                match = re.search(r"\((.*)\)", text, re.DOTALL)
-                payload = json.loads(match.group(1) if match else text)
-                msg = str(payload.get("error_msg") or "").strip() or f"code={payload.get('error_code')}"
-                outcomes.append(f"[{active_id}] {msg}")
-            except Exception as exc:
-                outcomes.append(f"[{active_id}] {self._format_error(exc, self.max_retries)}")
-        return "；".join(outcomes) if outcomes else "未找到抽奖活动"
+        try:
+            body = self._post_app_json(self.TASK_LOTTERY_URL)
+        except Exception as exc:
+            return self._format_error(exc, self.max_retries)
+        if self._is_auth_error(body):
+            return f"登录已失效 ({body.get('error_msg') or body.get('error_code')})"
+        if self._is_success(body):
+            data = body.get("data") if isinstance(body.get("data"), dict) else {}
+            gift = self._strip_tags(data.get("gift_name") or data.get("description") or "")
+            msg = self._strip_tags(body.get("error_msg") or "")
+            detail = gift or msg or "抽奖完成"
+            return f"抽奖成功 ({detail})"
+        err_msg = self._strip_tags(body.get("error_msg") or "")
+        return err_msg or f"无可用抽奖机会 (code={body.get('error_code')})"
 
     def run(self):
         if not self.raw_cookie:
@@ -631,7 +604,7 @@ class SmzdmCheckIn:
 
         if "lottery" in self.enabled_tasks:
             time.sleep(1)
-            rows.append(("免费抽奖", self.do_lottery()))
+            rows.append(("任务抽奖", self.do_lottery()))
 
         return "\n".join(f"{name}: {val}" for name, val in rows) if rows else "未启用任何任务"
 

@@ -476,16 +476,25 @@
       envName: "BILI_COOKIE",
       remarks: "哔哩哔哩自动抓取",
       extract(cookie, cMap) {
-        const sessdata = getCookieCI(cMap, "SESSDATA");
-        const jct = getCookieCI(cMap, "bili_jct");
+        const safeCookie = stripAmpersandCookies(cookie);
+        const safeMap = parseCookies(safeCookie);
+        const sessdata = getCookieCI(safeMap, "SESSDATA");
+        const jct = getCookieCI(safeMap, "bili_jct");
         if (!sessdata || !jct) return null;
-        const hasUid = Boolean(getCookieCI(cMap, "DedeUserID"));
-        const hasBuvid3 = Boolean(getCookieCI(cMap, "buvid3"));
+        const hasUid = Boolean(getCookieCI(safeMap, "DedeUserID"));
+        const hasBuvid3 = Boolean(getCookieCI(safeMap, "buvid3"));
+        const hasBuvid4 = Boolean(getCookieCI(safeMap, "buvid4"));
+        const hasBnut = Boolean(getCookieCI(safeMap, "b_nut"));
+        const devFlags = [
+          hasBuvid3 ? "3✅" : "3⚠️",
+          hasBuvid4 ? "4✅" : "4⚠️",
+          hasBnut ? "nut✅" : "nut⚠️",
+        ].join("/");
         return {
-          value: cookie,
+          value: safeCookie,
           coreKey: `${sessdata}:${jct}`,
-          richness: 2 + (hasUid ? 1 : 0) + (hasBuvid3 ? 1 : 0),
-          status: `SESSDATA: ✅ | bili_jct: ✅ | buvid3: ${hasBuvid3 ? "✅" : "⚠️"}`,
+          richness: 2 + (hasUid ? 1 : 0) + (hasBuvid3 ? 1 : 0) + (hasBuvid4 ? 1 : 0) + (hasBnut ? 1 : 0),
+          status: `SESSDATA: ✅ | bili_jct: ✅ | buvid(${devFlags})`,
         };
       },
     },

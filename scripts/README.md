@@ -307,10 +307,11 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - 若凭证彻底失效无法自动续期，脚本会立即推送异常告警并进入 `5` 分钟低频热重载等待，自动读取青龙 `env.sh` 中重新抓包写入的新 `GEELY_GRIC_AUTH` 恢复运行，无需重启任务。
 - **`GEELY_REPORT_URL`**（必填，留空则仅采集不发 POST）：
   - 车况入库接口地址（如 `http://<你的内网IP>:<端口>/api/status/save`）；每次拉取到有效 `latest` 响应后原样 POST 原始 JSON 响应体，默认直连不走外部代理。
-- **自适应轮询频率（可选）**：
-  - **`GEELY_POLL_DRIVING`**：行驶中轮询秒数，默认 `5`（基于实车 `basic.speed > 0`、`basic.engineStatus == "0"`、`basic.usageMode >= 3`、非 P 挡、`engineEnableRunning == true` 判断）
+- **自适应轮询频率与瞬时唤醒（可选）**：
+  - **`GEELY_POLL_DRIVING`**：行驶中 / 预热（开门、ACC 上电、手刹松开、车机通电）轮询秒数，默认 `5`
   - **`GEELY_POLL_CHARGING`**：充电中轮询秒数，默认 `30`（基于 `chargerState`、`dcChargeSts`、`statusOfChargerConnection == "3"` 或实时充电压流判断）
   - **`GEELY_POLL_IDLE_STEPS`**：停车且 `updateTime` 未变化时的阶梯退避秒数列表，默认 `5,15,30,60,180,300`；一旦 `updateTime` 变化或重新行驶立即切回 `5s`；遇到 `429` 自动指数退避冷却。
+  - **`GEELY_WAKE_PORT`** / **`GEELY_WAKE_TOKEN`** / **`GEELY_WAKE_BOOST_SECONDS`**：开启本地 HTTP 唤醒服务（默认关闭，设端口如 `18080` 即开启）；配合 iOS 快捷指令「连接车机蓝牙 / CarPlay」触发 `GET http://<青龙IP>:<端口>/wake?token=<密钥>`，毫秒级打断 `300s` 休眠并维持 `120s` 保底 `5s` 高频（另提供 `GET /status` 查看脱敏运行状态）。
 - **常驻与告警配置（可选）**：
   - **`GEELY_RUN_SECONDS`**（默认 `-1` 永久常驻，设为 `0` 单次执行）、**`GEELY_HEARTBEAT_SECONDS`**（默认 `1800`）、**`GEELY_AUTH_WAIT_INTERVAL`**（默认 `300`）、**`GEELY_ALERT_THRESHOLD`**（默认 `5`）、**`GEELY_ALERT_COOLDOWN`**（默认 `3600`）、**`GEELY_CAR_STATE_FILE`**、**`GEELY_REPORT_HEADERS`**、**`GEELY_GRIC_PROXY`** / **`GEELY_REPORT_PROXY`**。
   - 青龙部署建议：将该任务设为「单实例」+ `0 0 * * * *`（每小时保活，仅产生 1 个日志文件），并确认青龙 `config.sh` 中 `CommandTimeoutTime` 留空。

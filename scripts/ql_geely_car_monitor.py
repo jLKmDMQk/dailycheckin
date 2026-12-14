@@ -10,8 +10,10 @@ new Env('吉利车况持续上报');
 - 每次获取到有效响应后, 将原始 JSON 响应体原样 POST 上报至 GEELY_REPORT_URL (去重与入库逻辑由服务端处理)
 - 自适应轮询频率 (均可通过环境变量调整):
   * 行驶中 (speed > 0 / engineStatus == 0 / usageMode >= 3 / 非 P 挡): 默认 5s
+  * 预热唤醒 (开门 / ACC 上电 / 电子手刹松开 / 车机通电): 默认 5s
   * 充电中 (chargerState / dcChargeSts / 充电枪充电 / 充电压流活跃): 默认 30s
   * 停车且 updateTime 未变化: 阶梯降频 5s -> 15s -> 30s -> 60s -> 180s -> 300s; 一旦 updateTime 变化或重新行驶立即切回 5s
+  * 可选内置本地 HTTP 唤醒接口 (/wake): 配合 iOS 快捷指令「连接车机蓝牙 / CarPlay」触发, 毫秒级打断 300s 休眠并维持 120s 高频 (5s), 彻底消除起步首段漏采
   * 触发 HTTP 429 限流时自动指数退避冷却 (30s -> 60s -> 120s -> 300s -> 600s)
 - 三层凭证保活机制:
   1. 若配置了 refreshToken, 在 JWT 剩余有效期 < 24h 或遇到 401/过期码时自动调用 GRIC refresh/token 续期,
@@ -29,10 +31,14 @@ new Env('吉利车况持续上报');
      也支持直接粘贴原始抓包请求头文本。
 2. GEELY_REPORT_URL (必填, 留空则仅采集打印不发 POST)
    - 你的车况入库接口地址, 例如 http://192.168.1.10:8080/api/status/save (默认直连, 不走外部代理)
-3. 轮询频率配置 (可选):
-   - GEELY_POLL_DRIVING          行驶中轮询秒数, 默认 5
+3. 轮询频率与瞬时唤醒配置 (可选):
+   - GEELY_POLL_DRIVING          行驶中/预热轮询秒数, 默认 5
    - GEELY_POLL_CHARGING         充电中轮询秒数, 默认 30
    - GEELY_POLL_IDLE_STEPS       停车且 updateTime 未变化时的阶梯退避秒数列表, 默认 5,15,30,60,180,300
+   - GEELY_WAKE_PORT             本地 HTTP /wake 唤醒接口监听端口, 默认 0 (关闭); 填端口如 18080 即开启
+   - GEELY_WAKE_HOST             唤醒接口绑定地址, 默认 0.0.0.0
+   - GEELY_WAKE_TOKEN            唤醒接口鉴权密钥 (可选, 支持 ?token= / X-Wake-Token / Authorization: Bearer)
+   - GEELY_WAKE_BOOST_SECONDS    收到 /wake 后强制维持高频 (5s) 的保底秒数, 默认 120 (防止车机云端上报延迟导致过早退避)
 4. 运行与日志配置 (可选):
    - GEELY_RUN_SECONDS           运行时长秒数, 默认 -1 (永久常驻, 也支持 forever; 0=单次检查; 正整数=限时运行 N 秒)
    - GEELY_HEARTBEAT_SECONDS     运行心跳打印间隔秒数, 默认 1800 (30 分钟; 0=关闭)
@@ -60,6 +66,7 @@ from datetime import datetime
 import fcntl
 import hashlib
 import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib
 import importlib.util
 import json
@@ -70,7 +77,7 @@ import signal
 import sys
 import threading
 import time
-from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlparse, urlsplit, urlunsplit
 import uuid
 
 import requests
@@ -89,6 +96,138 @@ _STOP_EVENT = threading.Event()
 
 def _handle_stop_signal(_signum, _frame):
     _STOP_EVENT.set()
+
+
+class WakeController:
+    """线程安全的休眠打断与高频保底控制器, 供 /wake 唤醒接口与主循环协作."""
+
+    def __init__(self, default_boost_sec: int = 120):
+        self.default_boost_sec = max(10, min(600, int(default_boost_sec)))
+        self._wake_event = threading.Event()
+        self._lock = threading.Lock()
+        self.wake_count = 0
+        self.boost_until = 0.0
+
+    def trigger(self, seconds: int | None = None) -> int:
+        dur = self.default_boost_sec if seconds is None else max(10, min(600, int(seconds)))
+        with self._lock:
+            self.wake_count += 1
+            self.boost_until = max(self.boost_until, time.monotonic() + dur)
+        self._wake_event.set()
+        return dur
+
+    def boost_remaining(self) -> int:
+        with self._lock:
+            return max(0, int(self.boost_until - time.monotonic()))
+
+    def is_boost_active(self) -> bool:
+        with self._lock:
+            return time.monotonic() < self.boost_until
+
+    def wait(self, timeout: float) -> str:
+        """等待 timeout 秒; 收到 /wake 毫秒级返回 'wake', 收到停止信号返回 'stop'."""
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            if _STOP_EVENT.is_set():
+                return "stop"
+            if self._wake_event.is_set():
+                self._wake_event.clear()
+                return "wake"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return "timeout"
+            if self._wake_event.wait(min(1.0, remaining)):
+                self._wake_event.clear()
+                return "stop" if _STOP_EVENT.is_set() else "wake"
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def start_wake_server(
+    *,
+    host: str,
+    port: int,
+    token: str,
+    wake_ctrl: WakeController,
+    scheduler,
+    status_provider,
+) -> ReusableThreadingHTTPServer:
+    """启动轻量后台 HTTP 唤醒与状态查询服务 (/wake, /health, /status)."""
+    expected_token = (token or "").strip()
+
+    class WakeRequestHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _write_json(self, status: int, body: dict) -> None:
+            raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _is_authorized(self, query_params: dict[str, list[str]]) -> bool:
+            if not expected_token:
+                return True
+            cand = (query_params.get("token") or [""])[0].strip()
+            if not cand:
+                cand = (self.headers.get("X-Wake-Token") or "").strip()
+            if not cand:
+                auth_hdr = (self.headers.get("Authorization") or "").strip()
+                if auth_hdr.lower().startswith("bearer "):
+                    cand = auth_hdr[7:].strip()
+            return bool(cand) and hmac.compare_digest(cand, expected_token)
+
+        def _handle(self) -> None:
+            parsed = urlparse(self.path)
+            route = parsed.path.rstrip("/") or "/"
+            qs = parse_qs(parsed.query)
+            if not self._is_authorized(qs):
+                self._write_json(401, {"ok": False, "msg": "unauthorized"})
+                return
+
+            if route in ("/wake", "/api/wake"):
+                sec_raw = (qs.get("seconds") or qs.get("boost") or [""])[0].strip()
+                sec_override = int(sec_raw) if sec_raw.isdigit() else None
+                dur = wake_ctrl.trigger(sec_override)
+                scheduler.reset_idle()
+                log(f"收到 {route} 唤醒请求，立即打断休眠并维持 {scheduler.driving_sec}s 高频 {dur}s")
+                snap = status_provider()
+                self._write_json(
+                    200,
+                    {
+                        "ok": True,
+                        "msg": "woken",
+                        "boost_seconds": dur,
+                        "driving_interval": scheduler.driving_sec,
+                        "state": snap.get("state"),
+                    },
+                )
+                return
+
+            if route in ("/health", "/status"):
+                self._write_json(200, status_provider())
+                return
+
+            self._write_json(404, {"ok": False, "msg": "not found"})
+
+        def do_GET(self):
+            self._handle()
+
+        def do_POST(self):
+            content_len = int(self.headers.get("Content-Length") or 0)
+            if content_len > 0:
+                self.rfile.read(min(content_len, 4096))
+            self._handle()
+
+    server = ReusableThreadingHTTPServer((host, port), WakeRequestHandler)
+    thread = threading.Thread(target=server.serve_forever, name="geely-wake-http", daemon=True)
+    thread.start()
+    return server
 
 
 def log(msg: str) -> None:
@@ -464,16 +603,18 @@ def _safe_float(val) -> float | None:
 
 def classify_vehicle_state(payload: dict) -> tuple[str, str, dict]:
     """
-    基于吉利 GRIC v2.0 latest 实车响应判断车辆状态: driving / charging / parked.
+    基于吉利 GRIC v2.0 latest 实车响应判断车辆状态: driving / charging / awake / parked.
 
     关键实车字段极性 (已对照实车停放数据与社区解析验证):
     - basic.speed: > 0 且 < 65535 (0xFFFF 为休眠哨兵无效值) -> 行驶中
     - basic.engineStatus: "0" / "running" / "engine_running" 为运行中; "1" 为已熄火
-    - basic.usageMode: "0"/"1" 停放休眠, "2" ACC 电源, "3"/"4"/"13" Active/Driving
+    - basic.usageMode: "0"/"1" 停放休眠, "2" ACC 电源 (awake), "3"/"4"/"13" Active/Driving
     - drivingBehaviourStatus.gearAutoStatus: "0" 为 P/停车, 非 0 为挂挡行驶
     - runningStatus.engineEnableRunning: "true" 为发动机使能运行
     - electricVehicleStatus.chargeSts: 停放未插枪时可为 "1", 不能单独作为充电依据;
       需看 chargerState / dcChargeSts / statusOfChargerConnection=="3" / chargeUAct+chargeIAct
+    - awake 预热: 任一车门/尾门/机盖打开、ACC 上电 (usageMode=="2")、电子手刹松开 (epb=="0") 或 powerMode!=0
+      (不单独依赖未锁车 centralLockingStatus=="0", 避免地库不锁车整晚误持高频)
     """
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict):
@@ -488,6 +629,8 @@ def classify_vehicle_state(payload: dict) -> tuple[str, str, dict]:
     ev = data.get("electricVehicleStatus") if isinstance(data.get("electricVehicleStatus"), dict) else {}
     running = data.get("runningStatus") if isinstance(data.get("runningStatus"), dict) else {}
     behaviour = data.get("drivingBehaviourStatus") if isinstance(data.get("drivingBehaviourStatus"), dict) else {}
+    safety = data.get("drivingSafetyStatus") if isinstance(data.get("drivingSafetyStatus"), dict) else {}
+    tem = data.get("temStatus") if isinstance(data.get("temStatus"), dict) else {}
 
     speed = _safe_float(basic.get("speed"))
     engine_status = str(basic.get("engineStatus") if basic.get("engineStatus") is not None else "").strip().lower()
@@ -535,10 +678,35 @@ def classify_vehicle_state(payload: dict) -> tuple[str, str, dict]:
     ):
         is_charging = True
 
+    door_open_keys = (
+        "doorOpenStatusDriver",
+        "doorOpenStatusPassenger",
+        "doorOpenStatusDriverRear",
+        "doorOpenStatusPassengerRear",
+        "trunkOpenStatus",
+        "engineHoodOpenStatus",
+    )
+    any_door_open = any(
+        str(safety.get(k) if safety.get(k) is not None else "").strip().lower() not in idle_zero
+        for k in door_open_keys
+    )
+    epb_status = str(
+        safety.get("electricParkBrakeStatus") if safety.get("electricParkBrakeStatus") is not None else ""
+    ).strip().lower()
+    power_mode = str(tem.get("powerMode") if tem.get("powerMode") is not None else "").strip().lower()
+    is_awake = (
+        any_door_open
+        or usage_mode in ("2", "convenience")
+        or epb_status == "0"
+        or power_mode not in idle_zero
+    )
+
     if is_driving:
         state = "driving"
     elif is_charging:
         state = "charging"
+    elif is_awake:
+        state = "awake"
     else:
         state = "parked"
 
@@ -980,9 +1148,10 @@ class AlertManager:
 class AdaptiveScheduler:
     """
     自适应轮询调度器:
-    - driving: poll_driving (默认 5s)
-    - charging: poll_charging (默认 30s)
+    - driving / awake: poll_driving (默认 5s)
+    - charging: poll_charging (默认 30s; /wake 保底高频期间维持 5s)
     - parked:
+        * /wake 保底高频期间 -> 强制维持 poll_driving (5s)
         * 首次 / 刚从行驶或充电切回停车 / updateTime 发生变化 -> 重置到 idle_steps[0] (5s)
         * updateTime 连续未变化 -> 逐步推进 idle_steps (5 -> 15 -> 30 -> 60 -> 180 -> 300)
     - 429 限流: 指数冷却 (30 -> 60 -> 120 -> 300 -> 600), 恢复成功即清零
@@ -994,39 +1163,49 @@ class AdaptiveScheduler:
         self.driving_sec = max(1, int(driving_sec))
         self.charging_sec = max(1, int(charging_sec))
         self.idle_steps = idle_steps or (5, 15, 30, 60, 180, 300)
+        self._lock = threading.Lock()
         self.idle_index = 0
         self.rate_limit_index = 0
         self.last_state: str | None = None
         self.last_update_time: str = ""
 
-    def on_success(self, state: str, update_time: str) -> tuple[int, bool]:
+    def reset_idle(self) -> None:
+        with self._lock:
+            self.idle_index = 0
+
+    def on_success(self, state: str, update_time: str, *, boost_active: bool = False) -> tuple[int, bool]:
         """返回 (下一次等待秒数, 是否发生状态或 updateTime 变化)."""
-        self.rate_limit_index = 0
-        state_changed = self.last_state != state
-        time_changed = bool(update_time and update_time != self.last_update_time)
+        with self._lock:
+            self.rate_limit_index = 0
+            state_changed = self.last_state != state
+            time_changed = bool(update_time and update_time != self.last_update_time)
 
-        if state == "driving":
-            self.idle_index = 0
-            interval = self.driving_sec
-        elif state == "charging":
-            self.idle_index = 0
-            interval = self.charging_sec
-        else:
-            if self.last_state is None or self.last_state != "parked" or time_changed:
+            if state in ("driving", "awake"):
                 self.idle_index = 0
+                interval = self.driving_sec
+            elif state == "charging":
+                self.idle_index = 0
+                interval = self.driving_sec if boost_active else self.charging_sec
+            elif boost_active:
+                self.idle_index = 0
+                interval = self.driving_sec
             else:
-                self.idle_index = min(self.idle_index + 1, len(self.idle_steps) - 1)
-            interval = self.idle_steps[self.idle_index]
+                if self.last_state is None or self.last_state != "parked" or time_changed:
+                    self.idle_index = 0
+                else:
+                    self.idle_index = min(self.idle_index + 1, len(self.idle_steps) - 1)
+                interval = self.idle_steps[self.idle_index]
 
-        self.last_state = state
-        if update_time:
-            self.last_update_time = update_time
-        return interval, (state_changed or time_changed)
+            self.last_state = state
+            if update_time:
+                self.last_update_time = update_time
+            return interval, (state_changed or time_changed)
 
     def on_rate_limit(self) -> int:
-        delay = self.RATE_LIMIT_STEPS[min(self.rate_limit_index, len(self.RATE_LIMIT_STEPS) - 1)]
-        self.rate_limit_index = min(self.rate_limit_index + 1, len(self.RATE_LIMIT_STEPS) - 1)
-        return delay
+        with self._lock:
+            delay = self.RATE_LIMIT_STEPS[min(self.rate_limit_index, len(self.RATE_LIMIT_STEPS) - 1)]
+            self.rate_limit_index = min(self.rate_limit_index + 1, len(self.RATE_LIMIT_STEPS) - 1)
+            return delay
 
     def on_error(self) -> int:
         return max(self.idle_steps[0], 15)
@@ -1067,6 +1246,10 @@ def main() -> int:
     driving_sec = parse_int_env("GEELY_POLL_DRIVING", 5, minimum=1)
     charging_sec = parse_int_env("GEELY_POLL_CHARGING", 30, minimum=5)
     idle_steps = parse_idle_steps()
+    wake_port = parse_int_env("GEELY_WAKE_PORT", 0, minimum=0)
+    wake_host = (os.getenv("GEELY_WAKE_HOST") or "0.0.0.0").strip() or "0.0.0.0"
+    wake_token = (os.getenv("GEELY_WAKE_TOKEN") or "").strip()
+    wake_boost_sec = parse_int_env("GEELY_WAKE_BOOST_SECONDS", 120, minimum=10)
     heartbeat_sec = parse_int_env("GEELY_HEARTBEAT_SECONDS", 1800, minimum=0)
     refresh_lead_sec = parse_int_env("GEELY_REFRESH_LEAD_SECONDS", 86400, minimum=300)
     auth_wait_sec = parse_int_env("GEELY_AUTH_WAIT_INTERVAL", 300, minimum=30)
@@ -1103,17 +1286,7 @@ def main() -> int:
         charging_sec=charging_sec,
         idle_steps=idle_steps,
     )
-
-    mode_desc = "永久常驻" if is_forever else ("单次执行" if run_seconds == 0 else f"限时 {run_seconds}s")
-    report_desc = mask_url(report_url) if report_url else "未配置 GEELY_REPORT_URL (仅采集不上报)"
-    ttl = client.token_ttl_seconds()
-    ttl_desc = f"JWT 剩余约 {ttl // 3600}h" if ttl is not None else "JWT 有效期未知"
-    rt_desc = "已配置 refreshToken" if client.refresh_token else "未配置 refreshToken (建议重新抓包补齐)"
-    log(
-        f"启动吉利车况持续上报 | 模式: {mode_desc} | 车辆: {mask_secret(client.vehicle_identifier)} | "
-        f"频率: 行驶 {driving_sec}s / 充电 {charging_sec}s / 停车阶梯 {','.join(map(str, idle_steps))}s | "
-        f"上报: {report_desc} | {ttl_desc} | {rt_desc}"
-    )
+    wake_ctrl = WakeController(default_boost_sec=wake_boost_sec)
 
     stats = {
         "polls": 0,
@@ -1129,6 +1302,52 @@ def main() -> int:
     last_logged_state: str | None = None
     last_logged_interval: int | None = None
     last_err_text = ""
+
+    def build_status_snapshot() -> dict:
+        ttl_cur = client.token_ttl_seconds()
+        return {
+            "ok": not auth_blocked,
+            "state": scheduler.last_state or "starting",
+            "last_update_time": scheduler.last_update_time,
+            "boost_remaining": wake_ctrl.boost_remaining(),
+            "wakes": wake_ctrl.wake_count,
+            "polls": stats["polls"],
+            "gric_ok": stats["ok"],
+            "gric_errors": stats["gric_errors"],
+            "report_ok": stats["report_ok"],
+            "report_fail": stats["report_fail"],
+            "refreshes": stats["refreshes"],
+            "auth_blocked": auth_blocked,
+            "jwt_ttl_hours": (ttl_cur // 3600) if ttl_cur is not None else None,
+        }
+
+    wake_server = None
+    wake_desc = "未开启 (设 GEELY_WAKE_PORT 开启 /wake 瞬时唤醒)"
+    if wake_port > 0 and run_seconds != 0:
+        try:
+            wake_server = start_wake_server(
+                host=wake_host,
+                port=wake_port,
+                token=wake_token,
+                wake_ctrl=wake_ctrl,
+                scheduler=scheduler,
+                status_provider=build_status_snapshot,
+            )
+            auth_tag = "已启用密钥校验" if wake_token else "未设密钥"
+            wake_desc = f"http://{wake_host}:{wake_port}/wake (保底高频 {wake_boost_sec}s, {auth_tag})"
+        except OSError as exc:
+            log(f"警告: 启动唤醒端口 {wake_host}:{wake_port} 失败 ({exc})，将继续正常运行轮询")
+
+    mode_desc = "永久常驻" if is_forever else ("单次执行" if run_seconds == 0 else f"限时 {run_seconds}s")
+    report_desc = mask_url(report_url) if report_url else "未配置 GEELY_REPORT_URL (仅采集不上报)"
+    ttl = client.token_ttl_seconds()
+    ttl_desc = f"JWT 剩余约 {ttl // 3600}h" if ttl is not None else "JWT 有效期未知"
+    rt_desc = "已配置 refreshToken" if client.refresh_token else "未配置 refreshToken (建议重新抓包补齐)"
+    log(
+        f"启动吉利车况持续上报 | 模式: {mode_desc} | 车辆: {mask_secret(client.vehicle_identifier)} | "
+        f"频率: 行驶/预热 {driving_sec}s / 充电 {charging_sec}s / 停车阶梯 {','.join(map(str, idle_steps))}s | "
+        f"唤醒: {wake_desc} | 上报: {report_desc} | {ttl_desc} | {rt_desc}"
+    )
 
     started = time.monotonic()
     deadline = None if is_forever else started + run_seconds
@@ -1156,7 +1375,7 @@ def main() -> int:
                         sleep_for = min(sleep_for, max(0.0, deadline - time.monotonic()))
                         if sleep_for <= 0:
                             break
-                    _STOP_EVENT.wait(sleep_for)
+                    wake_ctrl.wait(sleep_for)
                     continue
 
             # 主动提前续期 (JWT 剩余有效期 < refresh_lead_sec 且有 refreshToken)
@@ -1229,7 +1448,12 @@ def main() -> int:
                 alerts.resolve("gric_error", "吉利 GRIC 车况接口已恢复正常。")
 
                 car_state, update_time, summary = classify_vehicle_state(payload)
-                sleep_for, _changed = scheduler.on_success(car_state, update_time)
+                boost_on = wake_ctrl.is_boost_active()
+                sleep_for, _changed = scheduler.on_success(
+                    car_state,
+                    update_time,
+                    boost_active=boost_on,
+                )
 
                 rep_ok, rep_msg = reporter.post_raw(raw_bytes)
                 if rep_ok:
@@ -1249,8 +1473,9 @@ def main() -> int:
                         )
 
                 if last_logged_state != car_state or last_logged_interval != sleep_for:
+                    boost_tag = f" (唤醒保底剩余 {wake_ctrl.boost_remaining()}s)" if boost_on else ""
                     log(
-                        f"状态: {car_state} | 下次轮询: {sleep_for}s | updateTime: {update_time or '-'} | "
+                        f"状态: {car_state} | 下次轮询: {sleep_for}s{boost_tag} | updateTime: {update_time or '-'} | "
                         f"车速: {summary['speed']} | 电量: {summary['soc']}% | 油量: {summary['fuel_pct']}% | "
                         f"上报: {'成功' if rep_ok else '失败'}"
                     )
@@ -1271,7 +1496,7 @@ def main() -> int:
                     f"心跳 | 轮询 {stats['polls']} (成功 {stats['ok']}/异常 {stats['gric_errors']}) | "
                     f"上报 {stats['report_ok']}/{stats['report_ok'] + stats['report_fail']} | "
                     f"当前: {scheduler.last_state or '未知'} ({sleep_for}s) | "
-                    f"JWT 剩余: {ttl_str} | 自动续期: {stats['refreshes']} 次"
+                    f"唤醒: {wake_ctrl.wake_count} 次 | JWT 剩余: {ttl_str} | 自动续期: {stats['refreshes']} 次"
                 )
                 last_heartbeat = now_mono
 
@@ -1279,8 +1504,14 @@ def main() -> int:
             if deadline is not None:
                 wait_sec = min(wait_sec, max(0.0, deadline - now_mono))
             if wait_sec > 0:
-                _STOP_EVENT.wait(wait_sec)
+                wake_ctrl.wait(wait_sec)
     finally:
+        if wake_server is not None:
+            try:
+                wake_server.shutdown()
+                wake_server.server_close()
+            except OSError:
+                pass
         client.close()
         reporter.close()
         try:
@@ -1293,7 +1524,7 @@ def main() -> int:
     end_label = "已停止退出" if is_forever else "本轮结束"
     log(
         f"{end_label} (耗时 {elapsed}s) | 轮询 {stats['polls']} (成功 {stats['ok']}/异常 {stats['gric_errors']}) | "
-        f"上报成功 {stats['report_ok']} / 失败 {stats['report_fail']}"
+        f"上报成功 {stats['report_ok']} / 失败 {stats['report_fail']} | 唤醒 {wake_ctrl.wake_count} 次"
     )
     return 1 if stats["polls"] > 0 and stats["ok"] == 0 else 0
 

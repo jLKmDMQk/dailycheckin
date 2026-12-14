@@ -24,7 +24,8 @@
 | [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_geely_galaxy.py`](./ql_geely_galaxy.py) | 吉利银河每日签到 | `0 5 0 * * *` | `GEELY_GALAXY_TOKEN`（必填，兼容 `jlyh`，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期持久化）、`GEELY_GALAXY_STATE_FILE` / `GEELY_GALAXY_PROXY` / `GEELY_GALAXY_RETRY` / `GEELY_GALAXY_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_geely_car_monitor.py`](./ql_geely_car_monitor.py) | 吉利 GRIC 车况持续上报（永久常驻自适应频控） | `0 0 * * * *`（单实例保活） | `GEELY_GRIC_AUTH`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期与青龙热重载）、`GEELY_REPORT_URL`（上报地址）、`GEELY_POLL_DRIVING` / `GEELY_POLL_CHARGING` / `GEELY_POLL_IDLE_STEPS` / `GEELY_RUN_SECONDS` / `GEELY_HEARTBEAT_SECONDS`（可选） | `requests` |
+| [`ql_geely_car_monitor.py`](./ql_geely_car_monitor.py) | 吉利 GRIC 车况持续上报（永久常驻自适应频控） | `@boot`（配合 Watchdog 守护） | `GEELY_GRIC_AUTH`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期与青龙热重载）、`GEELY_REPORT_URL`（上报地址）、`GEELY_WAKE_PORT` / `GEELY_WAKE_TOKEN` / `GEELY_POLL_DRIVING` / `GEELY_POLL_CHARGING` / `GEELY_POLL_IDLE_STEPS`（可选） | `requests` |
+| [`ql_watchdog.py`](./ql_watchdog.py) | 青龙 `@boot` 常驻任务守护与崩溃自愈 | `0 */10 * * * *` | `WATCHDOG_QL_CLIENT_ID` / `WATCHDOG_QL_CLIENT_SECRET`（必填，青龙应用勾选「定时任务」权限）、`WATCHDOG_QL_URL` / `WATCHDOG_TARGETS` / `WATCHDOG_AUTO_RESTART` / `WATCHDOG_MAX_RESTARTS`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -93,6 +94,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 吉利车况持续上报
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_geely_car_monitor.py
+
+# 青龙 @boot 常驻任务守护
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_watchdog.py
 ```
 
 ## 环境变量说明
@@ -318,7 +322,18 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
     - `GET /status?token=<密钥>`：查看脱敏运行状态。
 - **常驻与告警配置（可选）**：
   - **`GEELY_RUN_SECONDS`**（默认 `-1` 永久常驻，设为 `0` 单次执行）、**`GEELY_HEARTBEAT_SECONDS`**（默认 `1800`）、**`GEELY_AUTH_WAIT_INTERVAL`**（默认 `300`）、**`GEELY_ALERT_THRESHOLD`**（默认 `5`）、**`GEELY_ALERT_COOLDOWN`**（默认 `3600`）、**`GEELY_CAR_STATE_FILE`**、**`GEELY_REPORT_HEADERS`**、**`GEELY_GRIC_PROXY`** / **`GEELY_REPORT_PROXY`**。
-  - 青龙部署建议：将该任务设为「单实例」+ `0 0 * * * *`（每小时保活，仅产生 1 个日志文件），并确认青龙 `config.sh` 中 `CommandTimeoutTime` 留空。
+  - 青龙部署建议：将该任务设为 `@boot`（配合 [`ql_watchdog.py`](./ql_watchdog.py) 守护，仅产生 1 个日志文件），并确认青龙 `config.sh` 中 `CommandTimeoutTime` 留空。
+
+### `ql_watchdog.py`
+
+- **`WATCHDOG_QL_CLIENT_ID` / `WATCHDOG_QL_CLIENT_SECRET`**（必填，兼容 `QL_CLIENT_ID` / `QL_CLIENT_SECRET`）：
+  - 在青龙「系统设置 → 应用设置」创建应用并勾选 **「定时任务」** 权限。
+- **`WATCHDOG_QL_URL`**（可选，默认 `http://127.0.0.1:5700`，兼容 `QL_URL`，默认直连本机不走外部代理）。
+- **`WATCHDOG_TARGETS`**（可选）：
+  - 留空时**自动监控青龙中所有启用态的 `@boot` 任务**（手动点「禁用」的任务自动跳过，方便调试停用）；
+  - 若需指定特定任务，可填逗号分隔的任务名/脚本名关键词，或 JSON 数组 `[{"match": "ql_geely_car_monitor.py", "health_url": "http://127.0.0.1:18080/health", "health_token": "..."}]`；
+  - 对 `ql_geely_car_monitor.py` 会自动读取 `GEELY_WAKE_PORT` / `GEELY_WAKE_TOKEN` 顺带探测本机 `/health` 防止进程假死。
+- **`WATCHDOG_AUTO_RESTART`**（默认 `true`，设为 `false` 仅告警不自动拉起）、**`WATCHDOG_MAX_RESTARTS`**（默认 1 小时最多重启 `5` 次熔断）、**`WATCHDOG_ALERT_COOLDOWN`**（默认 `1800`s）、**`WATCHDOG_CLEAN_ORPHAN`**（默认 `true`，自动清理与面板脱节的孤儿 `.lock` 进程后再拉起）。
 
 ## 通知推送说明
 

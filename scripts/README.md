@@ -24,7 +24,7 @@
 | [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_geely_galaxy.py`](./ql_geely_galaxy.py) | 吉利银河每日签到 | `0 5 0 * * *` | `GEELY_GALAXY_TOKEN`（必填，兼容 `jlyh`，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期持久化）、`GEELY_GALAXY_STATE_FILE` / `GEELY_GALAXY_PROXY` / `GEELY_GALAXY_RETRY` / `GEELY_GALAXY_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_geely_gric_probe.py`](./ql_geely_gric_probe.py) | 吉利 GRIC 车况只读接口探测（手动单接口） | `0 0 0 1 1 *`（建议手动运行） | `GEELY_GRIC_AUTH`（必填，支持 JSON 或直接粘贴抓包请求头，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`GEELY_GRIC_ENDPOINT`（每次填 1 个接口别名，默认 `latest`）、`GEELY_GRIC_ALLOW_MULTI` / `GEELY_GRIC_INTERVAL` / `GEELY_GRIC_NOTIFY`（可选） | `requests` |
+| [`ql_geely_car_monitor.py`](./ql_geely_car_monitor.py) | 吉利 GRIC 车况持续上报（永久常驻自适应频控） | `0 0 * * * *`（单实例保活） | `GEELY_GRIC_AUTH`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期与青龙热重载）、`GEELY_REPORT_URL`（上报地址）、`GEELY_POLL_DRIVING` / `GEELY_POLL_CHARGING` / `GEELY_POLL_IDLE_STEPS` / `GEELY_RUN_SECONDS` / `GEELY_HEARTBEAT_SECONDS`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -90,6 +90,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 吉利银河
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_geely_galaxy.py
+
+# 吉利车况持续上报
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_geely_car_monitor.py
 ```
 
 ## 环境变量说明
@@ -296,6 +299,22 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - 脚本通过标准阿里云网关 `X-Ca-Signature` 本地签名，先换取短期 `token` 再执行每日签到、查询连续签到天数、自动开启已达标的连签盲盒（含 7 天循环盲盒 / 阶段盲盒 / 补发盲盒，触发风控时提示手动开启）及可用积分查询；若服务端下发新的 `refreshToken` 会自动持久化到 `.ql_geely_galaxy_state.json`（权限 `600`）；复用同一 `deviceSN` 不会顶掉手机 App 登录态。
 - **`GEELY_GALAXY_STATE_FILE`** / **`GEELY_GALAXY_PROXY`** / **`GEELY_GALAXY_RETRY`**（默认 `3`）/ **`GEELY_GALAXY_NOTIFY_TITLE`**（可选）。
 
+### `ql_geely_car_monitor.py`
+
+- **`GEELY_GRIC_AUTH`**（必填，同时兼容 `GEELY_GRIC_HEADERS`）：
+  - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（同时捕获 `latest` 请求头与 `user/auth/(get|refresh)/token` 响应体中的 `refreshToken`）；
+  - 若携带 `refreshToken`，脚本会在 JWT 剩余有效期 `< 24h`（`GEELY_REFRESH_LEAD_SECONDS`）或遇到 `401`/过期码时自动续期并以 `0600` 权限原子落盘到 `.ql_geely_car_state.json`；
+  - 若凭证彻底失效无法自动续期，脚本会立即推送异常告警并进入 `5` 分钟低频热重载等待，自动读取青龙 `env.sh` 中重新抓包写入的新 `GEELY_GRIC_AUTH` 恢复运行，无需重启任务。
+- **`GEELY_REPORT_URL`**（必填，留空则仅采集不发 POST）：
+  - 车况入库接口地址（如 `http://<你的内网IP>:<端口>/api/status/save`）；每次拉取到有效 `latest` 响应后原样 POST 原始 JSON 响应体，默认直连不走外部代理。
+- **自适应轮询频率（可选）**：
+  - **`GEELY_POLL_DRIVING`**：行驶中轮询秒数，默认 `5`（基于实车 `basic.speed > 0`、`basic.engineStatus == "0"`、`basic.usageMode >= 3`、非 P 挡、`engineEnableRunning == true` 判断）
+  - **`GEELY_POLL_CHARGING`**：充电中轮询秒数，默认 `30`（基于 `chargerState`、`dcChargeSts`、`statusOfChargerConnection == "3"` 或实时充电压流判断）
+  - **`GEELY_POLL_IDLE_STEPS`**：停车且 `updateTime` 未变化时的阶梯退避秒数列表，默认 `5,15,30,60,180,300`；一旦 `updateTime` 变化或重新行驶立即切回 `5s`；遇到 `429` 自动指数退避冷却。
+- **常驻与告警配置（可选）**：
+  - **`GEELY_RUN_SECONDS`**（默认 `-1` 永久常驻，设为 `0` 单次执行）、**`GEELY_HEARTBEAT_SECONDS`**（默认 `1800`）、**`GEELY_AUTH_WAIT_INTERVAL`**（默认 `300`）、**`GEELY_ALERT_THRESHOLD`**（默认 `5`）、**`GEELY_ALERT_COOLDOWN`**（默认 `3600`）、**`GEELY_CAR_STATE_FILE`**、**`GEELY_REPORT_HEADERS`**、**`GEELY_GRIC_PROXY`** / **`GEELY_REPORT_PROXY`**。
+  - 青龙部署建议：将该任务设为「单实例」+ `0 0 * * * *`（每小时保活，仅产生 1 个日志文件），并确认青龙 `config.sh` 中 `CommandTimeoutTime` 留空。
+
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`，并在检测到推送子线程 `SSLError`/超时等异常时自动按 `3s / 6s / 12s` 重试且不打印含 Bot Token 的原始堆栈）：
@@ -304,7 +323,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 ## Surge 一键抓包模块（直推青龙）
 
-在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 18 个 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
+在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
 
 ```text
 https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge_ql_cookie.sgmodule
@@ -330,11 +349,11 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 小米商城 | `MISHOP_COOKIE` | 打开小米商城 App 进「我的 → 每日签到」点一次签到 |
 | 小米有品 | `YOUPIN_COOKIE` | 打开小米有品 App 进「我的 → 红包 / 签到有礼」停留 1 秒 |
 | 吉利银河 | `GEELY_GALAXY_TOKEN` | 打开吉利银河 App（等待 token 自动刷新 `/api/v1/login/refresh` 触发，或退出后重新登录一次即可自动抓取 `refreshToken` + `deviceSN`） |
-| 吉利GRIC车况 | `GEELY_GRIC_AUTH` | 打开 App 进入车辆主页刷新车况（触发 `gric-hf-api.geely.com/ms-vehicle-status/...` 自动抓取 `authorization`、`x-vehicle-identifier` 及全部签名头） |
+| 吉利GRIC车况 | `GEELY_GRIC_AUTH` | 打开吉利 App 进车辆主页刷新车况抓 `x-vehicle-identifier` 与签名头；若触发 `user/auth/(get\|refresh)/token`（重登或自然续期）还会自动合并 `refreshToken` 实现长期免重抓 |
 
 ## 安全说明
 
-- 所有脚本仅向对应站点官方域名发起请求，不向任何第三方服务外发 Cookie 或 Token。
-- Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数。
-- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、吉利银河）默认以 `0600` 权限写入脚本同目录。
+- 所有脚本仅向对应站点官方域名（及车况脚本中用户自行配置的 `GEELY_REPORT_URL`）发起请求，不向任何第三方服务外发 Cookie 或 Token。
+- Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数或完整 Token。
+- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、吉利银河、吉利车况持续上报）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

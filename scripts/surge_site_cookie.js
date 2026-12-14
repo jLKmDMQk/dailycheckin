@@ -828,12 +828,10 @@
       envName: "GEELY_GRIC_AUTH",
       remarks: "吉利GRIC车况自动抓取",
       extract() {
-        const auth = pickHeader("authorization");
-        if (!auth) return null;
-        const vid = pickHeader("x-vehicle-identifier");
-        const vseries = pickHeader("x-vehicle-series");
-        const hostMatch = url.match(/^https?:\/\/([^/?#]+)/i);
-        const host = hostMatch ? hostMatch[1].toLowerCase() : "";
+        const cacheKey = "ql_geelygric_merged_v1";
+        const cached = parseJsonSafe($persistentStore.read(cacheKey)) || {};
+        const merged = Object.assign({}, cached);
+
         const copyKeys = [
           "accept-language",
           "x-app-id",
@@ -848,20 +846,57 @@
           "x-tsp-platform",
           "x-vehicle-brand",
         ];
-        const entry = { authorization: auth };
-        if (vid) entry["x-vehicle-identifier"] = vid;
-        if (vseries) entry["x-vehicle-series"] = vseries;
-        if (host && host !== "gric-api.geely.com") entry.host = host;
         for (const k of copyKeys) {
           const v = pickHeader(k);
-          if (v) entry[k] = v;
+          if (v) merged[k] = v;
         }
+
+        const vid = pickHeader("x-vehicle-identifier");
+        const vseries = pickHeader("x-vehicle-series");
+        if (vid) merged["x-vehicle-identifier"] = vid;
+        if (vseries) merged["x-vehicle-series"] = vseries;
+
+        const hostMatch = url.match(/^https?:\/\/([^/?#]+)/i);
+        const host = hostMatch ? hostMatch[1].toLowerCase() : "";
+        if (host && host !== "gric-api.geely.com" && /\.geely\.com$/.test(host)) {
+          merged.host = host;
+        }
+
+        const headerAuth = pickHeader("authorization");
+        if (headerAuth) {
+          merged.authorization = headerAuth;
+        }
+
+        let gotRespToken = false;
+        if (hasResponse && respBody) {
+          const respJson = parseJsonSafe(respBody);
+          const respData = respJson && typeof respJson.data === "object" ? respJson.data : null;
+          if (respData) {
+            const respAccess = String(respData.accessToken || "").trim();
+            const respRefresh = String(respData.refreshToken || "").trim();
+            if (respAccess) {
+              merged.authorization = respAccess;
+              gotRespToken = true;
+            }
+            if (respRefresh) {
+              merged.refreshToken = respRefresh;
+              gotRespToken = true;
+            }
+          }
+        }
+
+        if (!merged.authorization) return null;
+        $persistentStore.write(JSON.stringify(merged), cacheKey);
+
+        const hasVid = Boolean(merged["x-vehicle-identifier"]);
+        const hasSeries = Boolean(merged["x-vehicle-series"]);
+        const hasRt = Boolean(merged.refreshToken);
         return {
-          value: JSON.stringify(entry),
-          coreKey: `${entry["x-tenant-id"] || ""}:${vid}:${auth}`,
-          accountKey: vid || entry["x-device-id"] || "",
-          richness: 1 + (vid ? 2 : 0) + (vseries ? 1 : 0),
-          status: `JWT: ✅ | 车辆标识: ${vid ? "✅" : "⚠️"} | 租户: ${entry["x-tenant-id"] || "默认"}`,
+          value: JSON.stringify(merged),
+          coreKey: `${merged["x-tenant-id"] || ""}:${merged["x-vehicle-identifier"] || ""}:${merged.authorization}:${merged.refreshToken || ""}`,
+          accountKey: merged["x-vehicle-identifier"] || merged["x-device-id"] || "",
+          richness: 1 + (hasVid ? 2 : 0) + (hasSeries ? 1 : 0) + (hasRt ? 4 : 0) + (gotRespToken ? 1 : 0),
+          status: `JWT: ✅ | refreshToken: ${hasRt ? "✅" : "未捕获(待重登/刷新)"} | 车辆标识: ${hasVid ? "✅" : "⚠️"}`,
         };
       },
     },

@@ -12,8 +12,10 @@ new Env('吉利车况持续上报');
   * 行驶中 (speed > 0 / engineStatus == 0 / usageMode >= 3 / 非 P 挡): 默认 5s
   * 预热唤醒 (开门 / ACC 上电 / 电子手刹松开 / 车机通电): 默认 5s
   * 充电中 (chargerState / dcChargeSts / 充电枪充电 / 充电压流活跃): 默认 30s
-  * 停车且 updateTime 未变化: 阶梯降频 5s -> 15s -> 30s -> 60s -> 180s -> 300s; 一旦 updateTime 变化或重新行驶立即切回 5s
-  * 可选内置本地 HTTP 唤醒接口 (/wake): 配合 iOS 快捷指令「连接车机蓝牙 / CarPlay」触发, 毫秒级打断 300s 休眠并维持 120s 高频 (5s), 彻底消除起步首段漏采
+  * 停车且 updateTime 未变化: 阶梯降频 5s -> 15s -> 30s -> 60s -> 180s -> 300s; 白天 (默认 06:30-23:30) 封顶 60s 作为蓝牙未连上时的兜底, 深夜放宽至 300s; 一旦 updateTime 变化或重新行驶立即切回 5s
+  * 可选内置本地 HTTP 唤醒/休眠接口 (/wake, /sleep):
+    - /wake: 配合 iOS 快捷指令「连接车机蓝牙 / CarPlay」触发, 毫秒级打断休眠并维持保底高频 (5s); 若车辆已在行驶中 (重连), 仅刷新保底不打断当前 5s 节拍
+    - /sleep: 配合「断开车机蓝牙」触发, 仅取消 /wake 的人为保底高频, 绝不强制休眠——若行车中途蓝牙断开, 只要车辆仍为 driving/awake 照常 5s 采集不受任何影响
   * 触发 HTTP 429 限流时自动指数退避冷却 (30s -> 60s -> 120s -> 300s -> 600s)
 - 三层凭证保活机制:
   1. 若配置了 refreshToken, 在 JWT 剩余有效期 < 24h 或遇到 401/过期码时自动调用 GRIC refresh/token 续期,
@@ -35,10 +37,12 @@ new Env('吉利车况持续上报');
    - GEELY_POLL_DRIVING          行驶中/预热轮询秒数, 默认 5
    - GEELY_POLL_CHARGING         充电中轮询秒数, 默认 30
    - GEELY_POLL_IDLE_STEPS       停车且 updateTime 未变化时的阶梯退避秒数列表, 默认 5,15,30,60,180,300
-   - GEELY_WAKE_PORT             本地 HTTP /wake 唤醒接口监听端口, 默认 0 (关闭); 填端口如 18080 即开启
+   - GEELY_DAY_IDLE_MAX          白天停车最大轮询间隔秒数 (蓝牙没连上时的兜底), 默认 60; 设为 0 关闭分时段上限
+   - GEELY_DAY_WINDOW            白天时段范围, 默认 06:30-23:30 (深夜自动放宽至阶梯最大值 300s)
+   - GEELY_WAKE_PORT             本地 HTTP /wake 与 /sleep 唤醒接口监听端口, 默认 0 (关闭); 填端口如 18080 即开启
    - GEELY_WAKE_HOST             唤醒接口绑定地址, 默认 0.0.0.0
    - GEELY_WAKE_TOKEN            唤醒接口鉴权密钥 (可选, 支持 ?token= / X-Wake-Token / Authorization: Bearer)
-   - GEELY_WAKE_BOOST_SECONDS    收到 /wake 后强制维持高频 (5s) 的保底秒数, 默认 120 (防止车机云端上报延迟导致过早退避)
+   - GEELY_WAKE_BOOST_SECONDS    收到 /wake 后强制维持高频 (5s) 的保底秒数, 默认 120 (最大 600, 配合 /sleep 可安心设 300)
 4. 运行与日志配置 (可选):
    - GEELY_RUN_SECONDS           运行时长秒数, 默认 -1 (永久常驻, 也支持 forever; 0=单次检查; 正整数=限时运行 N 秒)
    - GEELY_HEARTBEAT_SECONDS     运行心跳打印间隔秒数, 默认 1800 (30 分钟; 0=关闭)
@@ -99,22 +103,33 @@ def _handle_stop_signal(_signum, _frame):
 
 
 class WakeController:
-    """线程安全的休眠打断与高频保底控制器, 供 /wake 唤醒接口与主循环协作."""
+    """线程安全的休眠打断与高频保底控制器, 供 /wake、/sleep 接口与主循环协作."""
 
     def __init__(self, default_boost_sec: int = 120):
         self.default_boost_sec = max(10, min(600, int(default_boost_sec)))
         self._wake_event = threading.Event()
         self._lock = threading.Lock()
         self.wake_count = 0
+        self.sleep_count = 0
         self.boost_until = 0.0
 
-    def trigger(self, seconds: int | None = None) -> int:
+    def trigger(self, seconds: int | None = None, *, interrupt: bool = True) -> int:
         dur = self.default_boost_sec if seconds is None else max(10, min(600, int(seconds)))
         with self._lock:
             self.wake_count += 1
             self.boost_until = max(self.boost_until, time.monotonic() + dur)
-        self._wake_event.set()
+        if interrupt:
+            self._wake_event.set()
         return dur
+
+    def clear_boost(self) -> bool:
+        """仅清除 /wake 人为保底高频窗口, 不强制休眠, 不影响真实行驶/预热状态."""
+        now = time.monotonic()
+        with self._lock:
+            self.sleep_count += 1
+            had_boost = now < self.boost_until
+            self.boost_until = 0.0
+        return had_boost
 
     def boost_remaining(self) -> int:
         with self._lock:
@@ -155,7 +170,7 @@ def start_wake_server(
     scheduler,
     status_provider,
 ) -> ReusableThreadingHTTPServer:
-    """启动轻量后台 HTTP 唤醒与状态查询服务 (/wake, /health, /status)."""
+    """启动轻量后台 HTTP 唤醒与状态查询服务 (/wake, /sleep, /health, /status)."""
     expected_token = (token or "").strip()
 
     class WakeRequestHandler(BaseHTTPRequestHandler):
@@ -193,18 +208,47 @@ def start_wake_server(
             if route in ("/wake", "/api/wake"):
                 sec_raw = (qs.get("seconds") or qs.get("boost") or [""])[0].strip()
                 sec_override = int(sec_raw) if sec_raw.isdigit() else None
-                dur = wake_ctrl.trigger(sec_override)
+                cur_state = scheduler.get_last_state()
+                already_driving = cur_state == "driving"
+                dur = wake_ctrl.trigger(sec_override, interrupt=not already_driving)
                 scheduler.reset_idle()
-                log(f"收到 {route} 唤醒请求，立即打断休眠并维持 {scheduler.driving_sec}s 高频 {dur}s")
+                if already_driving:
+                    log(f"收到 {route} 唤醒请求（当前行驶中，仅刷新保底 {dur}s，不打断 {scheduler.driving_sec}s 节拍）")
+                else:
+                    log(f"收到 {route} 唤醒请求，立即打断休眠并维持 {scheduler.driving_sec}s 高频 {dur}s")
                 snap = status_provider()
                 self._write_json(
                     200,
                     {
                         "ok": True,
-                        "msg": "woken",
+                        "msg": "boost_refreshed" if already_driving else "woken",
+                        "interrupted": not already_driving,
                         "boost_seconds": dur,
                         "driving_interval": scheduler.driving_sec,
                         "state": snap.get("state"),
+                    },
+                )
+                return
+
+            if route in ("/sleep", "/api/sleep"):
+                had_boost = wake_ctrl.clear_boost()
+                cur_state = scheduler.get_last_state()
+                vehicle_active = cur_state in ("driving", "awake")
+                if vehicle_active:
+                    log(f"收到 {route} 请求：仅清除唤醒保底，车辆仍处于 {cur_state}，继续保持 {scheduler.driving_sec}s 高频")
+                    msg = "boost_cleared_vehicle_active"
+                else:
+                    if had_boost:
+                        log(f"收到 {route} 请求：已提前结束唤醒保底，将按正常停车阶梯降频")
+                    msg = "boost_cleared"
+                self._write_json(
+                    200,
+                    {
+                        "ok": True,
+                        "msg": msg,
+                        "had_boost": had_boost,
+                        "vehicle_active": vehicle_active,
+                        "state": cur_state or "starting",
                     },
                 )
                 return
@@ -1145,6 +1189,49 @@ class AlertManager:
         send_notification(f"{self.title} - 已恢复", recovery_msg)
 
 
+def parse_time_window(raw: str | None = None) -> tuple[int, int] | None:
+    text = (raw if raw is not None else os.getenv("GEELY_DAY_WINDOW") or "06:30-23:30").strip()
+    if not text or text.lower() in ("none", "off", "0"):
+        return None
+    parts = text.split("-", 1)
+    if len(parts) != 2:
+        return (6 * 60 + 30, 23 * 60 + 30)
+    parsed = []
+    for part in parts:
+        hm = part.strip().split(":", 1)
+        if len(hm) != 2 or not hm[0].isdigit() or not hm[1].isdigit():
+            return (6 * 60 + 30, 23 * 60 + 30)
+        h, m = int(hm[0]), int(hm[1])
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            return (6 * 60 + 30, 23 * 60 + 30)
+        parsed.append(h * 60 + m)
+    if parsed[0] == parsed[1]:
+        return None
+    return (parsed[0], parsed[1])
+
+
+def is_in_day_window(now_dt: datetime, window: tuple[int, int] | None) -> bool:
+    if window is None:
+        return False
+    start_min, end_min = window
+    cur_min = now_dt.hour * 60 + now_dt.minute
+    if start_min < end_min:
+        return start_min <= cur_min < end_min
+    return cur_min >= start_min or cur_min < end_min
+
+
+def seconds_until_day_start(now_dt: datetime, window: tuple[int, int] | None) -> int | None:
+    if window is None:
+        return None
+    start_min = window[0]
+    cur_sec = now_dt.hour * 3600 + now_dt.minute * 60 + now_dt.second
+    start_sec = start_min * 60
+    delta = start_sec - cur_sec
+    if delta <= 0:
+        delta += 86400
+    return delta
+
+
 class AdaptiveScheduler:
     """
     自适应轮询调度器:
@@ -1154,27 +1241,51 @@ class AdaptiveScheduler:
         * /wake 保底高频期间 -> 强制维持 poll_driving (5s)
         * 首次 / 刚从行驶或充电切回停车 / updateTime 发生变化 -> 重置到 idle_steps[0] (5s)
         * updateTime 连续未变化 -> 逐步推进 idle_steps (5 -> 15 -> 30 -> 60 -> 180 -> 300)
+        * 白天时段 (GEELY_DAY_WINDOW, 默认 06:30-23:30) 封顶 GEELY_DAY_IDLE_MAX (默认 60s),
+          作为蓝牙未连上时的兜底; 深夜放宽到 300s 且在临近白天边界时自动截断长睡
     - 429 限流: 指数冷却 (30 -> 60 -> 120 -> 300 -> 600), 恢复成功即清零
     """
 
     RATE_LIMIT_STEPS = (30, 60, 120, 300, 600)
 
-    def __init__(self, *, driving_sec: int, charging_sec: int, idle_steps: tuple[int, ...]):
+    def __init__(
+        self,
+        *,
+        driving_sec: int,
+        charging_sec: int,
+        idle_steps: tuple[int, ...],
+        day_idle_max: int = 60,
+        day_window: tuple[int, int] | None = (6 * 60 + 30, 23 * 60 + 30),
+    ):
         self.driving_sec = max(1, int(driving_sec))
         self.charging_sec = max(1, int(charging_sec))
         self.idle_steps = idle_steps or (5, 15, 30, 60, 180, 300)
+        self.day_idle_max = max(0, int(day_idle_max))
+        self.day_window = day_window
         self._lock = threading.Lock()
         self.idle_index = 0
         self.rate_limit_index = 0
         self.last_state: str | None = None
         self.last_update_time: str = ""
 
+    def get_last_state(self) -> str | None:
+        with self._lock:
+            return self.last_state
+
     def reset_idle(self) -> None:
         with self._lock:
             self.idle_index = 0
 
-    def on_success(self, state: str, update_time: str, *, boost_active: bool = False) -> tuple[int, bool]:
+    def on_success(
+        self,
+        state: str,
+        update_time: str,
+        *,
+        boost_active: bool = False,
+        now_dt: datetime | None = None,
+    ) -> tuple[int, bool]:
         """返回 (下一次等待秒数, 是否发生状态或 updateTime 变化)."""
+        now_local = now_dt or datetime.now()
         with self._lock:
             self.rate_limit_index = 0
             state_changed = self.last_state != state
@@ -1195,6 +1306,13 @@ class AdaptiveScheduler:
                 else:
                     self.idle_index = min(self.idle_index + 1, len(self.idle_steps) - 1)
                 interval = self.idle_steps[self.idle_index]
+                if self.day_idle_max > 0 and self.day_window is not None:
+                    if is_in_day_window(now_local, self.day_window):
+                        interval = min(interval, self.day_idle_max)
+                    else:
+                        to_day = seconds_until_day_start(now_local, self.day_window)
+                        if to_day is not None and interval > to_day:
+                            interval = max(self.driving_sec, to_day)
 
             self.last_state = state
             if update_time:
@@ -1246,6 +1364,8 @@ def main() -> int:
     driving_sec = parse_int_env("GEELY_POLL_DRIVING", 5, minimum=1)
     charging_sec = parse_int_env("GEELY_POLL_CHARGING", 30, minimum=5)
     idle_steps = parse_idle_steps()
+    day_idle_max = parse_int_env("GEELY_DAY_IDLE_MAX", 60, minimum=0)
+    day_window = parse_time_window()
     wake_port = parse_int_env("GEELY_WAKE_PORT", 0, minimum=0)
     wake_host = (os.getenv("GEELY_WAKE_HOST") or "0.0.0.0").strip() or "0.0.0.0"
     wake_token = (os.getenv("GEELY_WAKE_TOKEN") or "").strip()
@@ -1285,6 +1405,8 @@ def main() -> int:
         driving_sec=driving_sec,
         charging_sec=charging_sec,
         idle_steps=idle_steps,
+        day_idle_max=day_idle_max,
+        day_window=day_window,
     )
     wake_ctrl = WakeController(default_boost_sec=wake_boost_sec)
 
@@ -1307,10 +1429,11 @@ def main() -> int:
         ttl_cur = client.token_ttl_seconds()
         return {
             "ok": not auth_blocked,
-            "state": scheduler.last_state or "starting",
+            "state": scheduler.get_last_state() or "starting",
             "last_update_time": scheduler.last_update_time,
             "boost_remaining": wake_ctrl.boost_remaining(),
             "wakes": wake_ctrl.wake_count,
+            "sleeps": wake_ctrl.sleep_count,
             "polls": stats["polls"],
             "gric_ok": stats["ok"],
             "gric_errors": stats["gric_errors"],
@@ -1322,7 +1445,7 @@ def main() -> int:
         }
 
     wake_server = None
-    wake_desc = "未开启 (设 GEELY_WAKE_PORT 开启 /wake 瞬时唤醒)"
+    wake_desc = "未开启 (设 GEELY_WAKE_PORT 开启 /wake 与 /sleep)"
     if wake_port > 0 and run_seconds != 0:
         try:
             wake_server = start_wake_server(
@@ -1334,10 +1457,16 @@ def main() -> int:
                 status_provider=build_status_snapshot,
             )
             auth_tag = "已启用密钥校验" if wake_token else "未设密钥"
-            wake_desc = f"http://{wake_host}:{wake_port}/wake (保底高频 {wake_boost_sec}s, {auth_tag})"
+            wake_desc = f"http://{wake_host}:{wake_port}/wake|/sleep (保底高频 {wake_boost_sec}s, {auth_tag})"
         except OSError as exc:
             log(f"警告: 启动唤醒端口 {wake_host}:{wake_port} 失败 ({exc})，将继续正常运行轮询")
 
+    day_cap_desc = (
+        f"白天封顶 {day_idle_max}s ({day_window[0] // 60:02d}:{day_window[0] % 60:02d}-"
+        f"{day_window[1] // 60:02d}:{day_window[1] % 60:02d})"
+        if day_idle_max > 0 and day_window is not None
+        else "无白天封顶"
+    )
     mode_desc = "永久常驻" if is_forever else ("单次执行" if run_seconds == 0 else f"限时 {run_seconds}s")
     report_desc = mask_url(report_url) if report_url else "未配置 GEELY_REPORT_URL (仅采集不上报)"
     ttl = client.token_ttl_seconds()
@@ -1345,7 +1474,7 @@ def main() -> int:
     rt_desc = "已配置 refreshToken" if client.refresh_token else "未配置 refreshToken (建议重新抓包补齐)"
     log(
         f"启动吉利车况持续上报 | 模式: {mode_desc} | 车辆: {mask_secret(client.vehicle_identifier)} | "
-        f"频率: 行驶/预热 {driving_sec}s / 充电 {charging_sec}s / 停车阶梯 {','.join(map(str, idle_steps))}s | "
+        f"频率: 行驶/预热 {driving_sec}s / 充电 {charging_sec}s / 停车阶梯 {','.join(map(str, idle_steps))}s ({day_cap_desc}) | "
         f"唤醒: {wake_desc} | 上报: {report_desc} | {ttl_desc} | {rt_desc}"
     )
 

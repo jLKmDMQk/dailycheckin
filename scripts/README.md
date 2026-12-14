@@ -24,6 +24,7 @@
 | [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_geely_galaxy.py`](./ql_geely_galaxy.py) | 吉利银河每日签到 | `0 5 0 * * *` | `GEELY_GALAXY_TOKEN`（必填，兼容 `jlyh`，配套 [Surge 模块](./surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期持久化）、`GEELY_GALAXY_STATE_FILE` / `GEELY_GALAXY_PROXY` / `GEELY_GALAXY_RETRY` / `GEELY_GALAXY_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_geely_gric_probe.py`](./ql_geely_gric_probe.py) | 吉利 GRIC 车况只读接口探测（手动单接口） | `0 0 0 1 1 *`（建议手动运行） | `GEELY_GRIC_AUTH`（必填，支持 JSON 或直接粘贴抓包请求头，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`GEELY_GRIC_ENDPOINT`（每次填 1 个接口别名，默认 `latest`）、`GEELY_GRIC_ALLOW_MULTI` / `GEELY_GRIC_INTERVAL` / `GEELY_GRIC_NOTIFY`（可选） | `requests` |
 
 ## 青龙面板订阅方式
 
@@ -329,6 +330,7 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 小米商城 | `MISHOP_COOKIE` | 打开小米商城 App 进「我的 → 每日签到」点一次签到 |
 | 小米有品 | `YOUPIN_COOKIE` | 打开小米有品 App 进「我的 → 红包 / 签到有礼」停留 1 秒 |
 | 吉利银河 | `GEELY_GALAXY_TOKEN` | 打开吉利银河 App（等待 token 自动刷新 `/api/v1/login/refresh` 触发，或退出后重新登录一次即可自动抓取 `refreshToken` + `deviceSN`） |
+| 吉利GRIC车况 | `GEELY_GRIC_AUTH` | 打开 App 进入车辆主页刷新车况（触发 `gric-hf-api.geely.com/ms-vehicle-status/...` 自动抓取 `authorization`、`x-vehicle-identifier` 及全部签名头） |
 
 ## 安全说明
 

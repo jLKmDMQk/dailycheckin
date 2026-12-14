@@ -18,13 +18,14 @@
  *   - mishop       -> MISHOP_COOKIE       (小米商城)
  *   - youpin       -> YOUPIN_COOKIE       (小米有品)
  *   - geelygalaxy  -> GEELY_GALAXY_TOKEN  (吉利银河)
+ *   - geelygric    -> GEELY_GRIC_AUTH     (吉利 GRIC 车况接口探测)
  *
  * 安全说明：
  *   - 不配置青龙参数时仅本地通知/复制；
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/qqmusic/mishop/youpin/geelygalaxy)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/qqmusic/mishop/youpin/geelygalaxy/geelygric)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -819,6 +820,48 @@
           remarks: nick ? `吉利银河 - ${nick}` : "",
           richness: (fromResp ? 3 : 1) + (appVersion ? 1 : 0) + (platform ? 1 : 0),
           status: `deviceSN: ✅ | refreshToken: ${fromResp ? "最新响应 ✅" : "请求参数 ✅"}`,
+        };
+      },
+    },
+    geelygric: {
+      title: "吉利GRIC车况",
+      envName: "GEELY_GRIC_AUTH",
+      remarks: "吉利GRIC车况自动抓取",
+      extract() {
+        const auth = pickHeader("authorization");
+        if (!auth) return null;
+        const vid = pickHeader("x-vehicle-identifier");
+        const vseries = pickHeader("x-vehicle-series");
+        const hostMatch = url.match(/^https?:\/\/([^/?#]+)/i);
+        const host = hostMatch ? hostMatch[1].toLowerCase() : "";
+        const copyKeys = [
+          "accept-language",
+          "x-app-id",
+          "x-app-version",
+          "x-device-brand",
+          "x-device-id",
+          "x-device-model",
+          "x-device-os-version",
+          "x-platform",
+          "x-sales-platform",
+          "x-tenant-id",
+          "x-tsp-platform",
+          "x-vehicle-brand",
+        ];
+        const entry = { authorization: auth };
+        if (vid) entry["x-vehicle-identifier"] = vid;
+        if (vseries) entry["x-vehicle-series"] = vseries;
+        if (host && host !== "gric-api.geely.com") entry.host = host;
+        for (const k of copyKeys) {
+          const v = pickHeader(k);
+          if (v) entry[k] = v;
+        }
+        return {
+          value: JSON.stringify(entry),
+          coreKey: `${entry["x-tenant-id"] || ""}:${vid}:${auth}`,
+          accountKey: vid || entry["x-device-id"] || "",
+          richness: 1 + (vid ? 2 : 0) + (vseries ? 1 : 0),
+          status: `JWT: ✅ | 车辆标识: ${vid ? "✅" : "⚠️"} | 租户: ${entry["x-tenant-id"] || "默认"}`,
         };
       },
     },

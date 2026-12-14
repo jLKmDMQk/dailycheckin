@@ -670,6 +670,28 @@ def handle_unhealthy_cron(
     return None, f"{summary} (冷却期内跳过重复告警)"
 
 
+def _notify_api_error(
+    store: WatchdogStateStore,
+    state: dict,
+    notify_title: str,
+    title_suffix: str,
+    body: str,
+    *,
+    alert_cooldown: int,
+) -> None:
+    now_ts = time.time()
+    entry = state.get("_api_error")
+    if not isinstance(entry, dict):
+        entry = {}
+        state["_api_error"] = entry
+    last_ts = float(entry.get("last_alert_ts") or 0.0)
+    if last_ts <= 0.0 or alert_cooldown == 0 or (now_ts - last_ts >= alert_cooldown):
+        entry["last_alert_ts"] = now_ts
+        entry["last_error"] = body
+        store.save(state)
+        send_notification(f"{notify_title} - {title_suffix}", body)
+
+
 def main() -> int:
     ql_url = (os.getenv("WATCHDOG_QL_URL") or os.getenv("QL_URL") or "http://127.0.0.1:5700").strip()
     client_id = (os.getenv("WATCHDOG_QL_CLIENT_ID") or os.getenv("QL_CLIENT_ID") or "").strip()
@@ -691,14 +713,31 @@ def main() -> int:
         ok_auth, auth_msg = api.authenticate()
         if not ok_auth:
             log(f"青龙 API 认证失败: {auth_msg}")
-            send_notification(f"{notify_title} - 配置异常", f"无法连接青龙 Open API：{auth_msg}")
+            _notify_api_error(
+                store,
+                state,
+                notify_title,
+                "配置异常",
+                f"无法连接青龙 Open API：{auth_msg}",
+                alert_cooldown=alert_cooldown,
+            )
             return 1
 
         ok_list, crons, list_err = api.list_crons()
         if not ok_list:
             log(f"拉取青龙任务列表失败: {list_err}")
-            send_notification(f"{notify_title} - 巡检异常", list_err)
+            _notify_api_error(
+                store,
+                state,
+                notify_title,
+                "巡检异常",
+                list_err,
+                alert_cooldown=alert_cooldown,
+            )
             return 1
+
+        if "_api_error" in state:
+            state.pop("_api_error", None)
 
         monitored = select_monitored_crons(crons, target_rules)
         if not monitored:

@@ -292,7 +292,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`GEELY_GALAXY_TOKEN`**（必填，同时兼容 `GEELY_GALAXY_COOKIE`、`JLYH_TOKEN`、`jlyh`）：
   - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（自动提取 `refreshToken`、`deviceSN` 及设备信息头）；
   - 手动配置同时支持 JSON 数组 `[{"refreshToken": "...", "deviceSN": "..."}]` 或社区 `jlyh` 格式 `refreshToken值&deviceSN值`（多账号用换行或 `@@` 分隔）；
-  - 脚本通过标准阿里云网关 `X-Ca-Signature` 本地签名，先换取短期 `token` 再执行签到和可用积分查询，若服务端下发新的 `refreshToken` 会自动持久化到 `.ql_geely_galaxy_state.json`（权限 `600`）；复用同一 `deviceSN` 不会顶掉手机 App 登录态。
+  - 脚本通过标准阿里云网关 `X-Ca-Signature` 本地签名，先换取短期 `token` 再执行每日签到、查询连续签到天数、自动开启已达标的连签盲盒（含 7 天循环盲盒 / 阶段盲盒 / 补发盲盒，触发风控时提示手动开启）及可用积分查询；若服务端下发新的 `refreshToken` 会自动持久化到 `.ql_geely_galaxy_state.json`（权限 `600`）；复用同一 `deviceSN` 不会顶掉手机 App 登录态。
 - **`GEELY_GALAXY_STATE_FILE`** / **`GEELY_GALAXY_PROXY`** / **`GEELY_GALAXY_RETRY`**（默认 `3`）/ **`GEELY_GALAXY_NOTIFY_TITLE`**（可选）。
 
 ## 通知推送说明

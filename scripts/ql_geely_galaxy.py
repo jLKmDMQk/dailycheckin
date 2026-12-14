@@ -246,6 +246,8 @@ class GeelyGalaxyCheckIn:
     EP_LOGIN_REFRESH = "/api/v1/login/refresh"
     EP_SIGN_STATE = "/app/v1/sign/state"
     EP_SIGN_ADD = "/app/v1/sign/add"
+    EP_SIGN_BASE_DATA = "/app/v1/sign/getBaseData"
+    EP_OPEN_MYSTERY_BOX = "/app/v1/sign/openMysteryBox"
     EP_POINTS_GET = "/h5/v1/points/get"
 
     DEFAULT_APP_VERSION = "1.46.0"
@@ -347,7 +349,7 @@ class GeelyGalaxyCheckIn:
         digest = hmac.new(secret.encode(), string_to_sign.encode(), hashlib.sha256).digest()
         return base64.b64encode(digest).decode("ascii")
 
-    def _build_headers(self, *, method, app_key, path, body_str=""):
+    def _build_headers(self, *, method, app_key, path, body_str="", method_type="6"):
         date_str, timestamp = self._format_date_and_timestamp()
         nonce = str(uuid.uuid4())
         accept = "application/json; charset=utf-8"
@@ -411,7 +413,7 @@ class GeelyGalaxyCheckIn:
                 {"appVersion": self.app_version, "platform": platform_lower},
                 separators=(",", ":"),
             )
-            headers["methodtype"] = "6"
+            headers["methodtype"] = str(method_type)
             headers["contenttype"] = "application/json"
 
         if is_post:
@@ -422,7 +424,7 @@ class GeelyGalaxyCheckIn:
             headers["token"] = self.access_token
         return headers
 
-    def _request_json(self, method, host, path, *, app_key, body_dict=None):
+    def _request_json(self, method, host, path, *, app_key, body_dict=None, method_type="6"):
         body_str = json.dumps(body_dict, ensure_ascii=False, separators=(",", ":")) if body_dict is not None else ""
         url = f"https://{host}{path}"
         retryable = (
@@ -432,7 +434,13 @@ class GeelyGalaxyCheckIn:
         )
         last_exc = None
         for attempt in range(self.max_retries + 1):
-            headers = self._build_headers(method=method, app_key=app_key, path=path, body_str=body_str)
+            headers = self._build_headers(
+                method=method,
+                app_key=app_key,
+                path=path,
+                body_str=body_str,
+                method_type=method_type,
+            )
             try:
                 resp = self.session.request(
                     method,
@@ -519,6 +527,35 @@ class GeelyGalaxyCheckIn:
             return None, msg
         return data.get("data") is True, ""
 
+    def fetch_sign_base_data(self):
+        data, err = self._request_json("GET", self.APP_HOST, self.EP_SIGN_BASE_DATA, app_key=self.SIGN_APP_KEY)
+        if err:
+            return None, err
+        if data.get("code") not in (0, "0", "success"):
+            msg = str(data.get("message") or data.get("msg") or f"code={data.get('code')}").strip()
+            return None, msg
+        payload = data.get("data")
+        return (payload if isinstance(payload, dict) else {}), ""
+
+    def open_mystery_box(self, box_id):
+        data, err = self._request_json(
+            "POST",
+            self.APP_HOST,
+            self.EP_OPEN_MYSTERY_BOX,
+            app_key=self.SIGN_APP_KEY,
+            body_dict={"id": box_id},
+            method_type="7",
+        )
+        if err:
+            return False, err
+        code = data.get("code")
+        msg = str(data.get("message") or data.get("msg") or "").strip()
+        if code in (0, "0", "success"):
+            payload = data.get("data") or {}
+            prize = str(payload.get("prizeContent") or "").strip() if isinstance(payload, dict) else ""
+            return True, prize or "已开启"
+        return False, msg or f"code={code}"
+
     def submit_sign(self):
         data, err = self._request_json(
             "POST",
@@ -526,26 +563,83 @@ class GeelyGalaxyCheckIn:
             self.EP_SIGN_ADD,
             app_key=self.SIGN_APP_KEY,
             body_dict={"signType": 0},
+            method_type="6",
         )
         if err:
-            return False, f"失败 ({err})"
+            return False, f"失败 ({err})", []
         code = data.get("code")
         msg = str(data.get("message") or data.get("msg") or "").strip()
         if code in (0, "0", "success"):
             payload = data.get("data")
             notes = []
+            pops = []
             if isinstance(payload, dict):
-                reward = self._to_optional_int(payload.get("points") or payload.get("rewardPoints") or payload.get("score"))
+                reward = self._to_optional_int(
+                    payload.get("points") or payload.get("rewardPoints") or payload.get("score")
+                )
                 days = self._to_optional_int(payload.get("continuousDays") or payload.get("signDays"))
                 if reward is not None and reward > 0:
                     notes.append(f"+{reward} 积分")
                 if days is not None and days > 0:
                     notes.append(f"连续 {days} 天")
+                raw_pops = payload.get("mysteryBoxPops")
+                if isinstance(raw_pops, list):
+                    pops = [p for p in raw_pops if isinstance(p, dict)]
             suffix = f" ({'，'.join(notes)})" if notes else ""
-            return True, f"签到成功{suffix}"
+            return True, f"签到成功{suffix}", pops
         if any(kw in msg for kw in ("已签到", "已签", "重复")):
-            return True, "今日已签到"
-        return False, f"失败 ({msg or f'code={code}'})"
+            return True, "今日已签到", []
+        return False, f"失败 ({msg or f'code={code}'})", []
+
+    def _process_mystery_boxes(self, sign_pops, base_data):
+        notes = []
+        handled_ids = set()
+        pending_boxes = []
+
+        for pop in sign_pops:
+            box_id = str(pop.get("id") or pop.get("userMysteryBoxId") or "").strip()
+            title = str(pop.get("mysteryBoxTitle") or pop.get("title") or "签到盲盒").strip()
+            prize = str(pop.get("prizeContent") or "").strip()
+            if pop.get("mysteryBoxType") == 1 and prize:
+                notes.append(f"{title}: 已自动开箱 ({prize})")
+                if box_id:
+                    handled_ids.add(box_id)
+            elif box_id and box_id not in handled_ids:
+                pending_boxes.append((box_id, title))
+
+        box_vos = base_data.get("boxVos") if isinstance(base_data, dict) else None
+        next_progress = ""
+        if isinstance(box_vos, list):
+            for box in box_vos:
+                if not isinstance(box, dict):
+                    continue
+                title = str(box.get("title") or "签到盲盒").strip()
+                state = box.get("mysteryBoxState")
+                open_state = box.get("mysteryBoxOpenState")
+                box_id = str(box.get("userMysteryBoxId") or box.get("id") or "").strip()
+                if state == 1 and open_state == 0 and box_id and box_id not in handled_ids:
+                    pending_boxes.append((box_id, title))
+                elif state == 0 and not next_progress:
+                    remain = self._to_optional_int(box.get("remainDay"))
+                    if remain is not None and remain >= 0:
+                        next_progress = f"{title} 还剩 {remain} 天开启"
+
+        opened_count = 0
+        for box_id, title in pending_boxes:
+            if box_id in handled_ids or opened_count >= 5:
+                continue
+            handled_ids.add(box_id)
+            opened_count += 1
+            time.sleep(1)
+            ok, result = self.open_mystery_box(box_id)
+            if ok:
+                notes.append(f"{title}: 开启成功 ({result})")
+            else:
+                notes.append(f"{title}: 未开启 ({result}，可在 App 手动开启)")
+
+        if next_progress:
+            notes.append(next_progress)
+        return "；".join(notes)
 
     def fetch_points(self):
         data, err = self._request_json("GET", self.APP_HOST, self.EP_POINTS_GET, app_key=self.SIGN_APP_KEY)
@@ -590,13 +684,23 @@ class GeelyGalaxyCheckIn:
                 rows.append(("凭证状态", "，".join(parts)))
 
         signed, state_err = self.fetch_sign_state()
+        sign_pops = []
         if signed is True:
             rows.append(("签到结果", "今日已签到"))
         else:
             if state_err:
                 print(f"[警告] 查询今日签到状态失败 ({state_err})，继续尝试签到")
-            _, sign_msg = self.submit_sign()
+            _, sign_msg, sign_pops = self.submit_sign()
             rows.append(("签到结果", sign_msg))
+
+        base_data, _ = self.fetch_sign_base_data()
+        continue_days = self._to_optional_int((base_data or {}).get("continueDays"))
+        if continue_days is not None and continue_days > 0:
+            rows.append(("连续签到", f"{continue_days} 天"))
+
+        box_summary = self._process_mystery_boxes(sign_pops, base_data)
+        if box_summary:
+            rows.append(("连签盲盒", box_summary))
 
         points, points_err = self.fetch_points()
         if points is not None:

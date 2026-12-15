@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """
-new Env('恩山无线论坛每日签到');
+new Env('恩山无线论坛每日登录');
 cron: 0 5 0 * * *
 
-独立版恩山无线论坛 (right.com.cn) 每日签到脚本 (适用于青龙面板 / 本地定时任务)
+独立版恩山无线论坛 (right.com.cn) 每日登录领积分脚本 (适用于青龙面板 / 本地定时任务)
+
+说明:
+- 恩山已下线旧版 erling_qd 签到插件, 改为 Discuz 原生「每天登录」积分奖励机制 (daylogin)。
+- 脚本启动时会剔除旧的 *_sid 会话 Cookie (保留 *_auth / *_saltkey 登录态), 以全新会话访问论坛首页触发每日登录奖励,
+  并通过 creditnotice 响应头与「积分记录 -> 系统奖励」(creditrulelog) 核验今日是否成功入账, 最后查询恩山币与总积分。
 
 环境变量说明:
 1. ENSHAN_COOKIE (必填)
-   - 单账号: 登录 https://www.right.com.cn/forum/ 后从浏览器 Network 请求头复制完整 cookie 字符串
+   - 单账号: 登录 https://www.right.com.cn/forum/ 后从浏览器 Network 请求头复制完整 cookie 字符串 (需含 *_auth 与 *_saltkey)
    - 多账号方式 A (换行或 & 分隔): 每行一个 cookie, 或在青龙面板添加多条同名 ENSHAN_COOKIE
    - 多账号方式 B (JSON 数组, 兼容 dailycheckin 配置):
      [{"cookie": "TWcq_2132_auth=...; ...", "proxy": "http://127.0.0.1:7890"}]
@@ -17,9 +22,10 @@ cron: 0 5 0 * * *
 3. ENSHAN_RETRY (可选)
    - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
 4. ENSHAN_NOTIFY_TITLE (可选)
-   - 推送通知标题, 默认为「恩山无线论坛每日签到」
+   - 推送通知标题, 默认为「恩山无线论坛每日登录」
 """
 
+from datetime import datetime, timedelta, timezone
 import importlib
 import importlib.util
 import json
@@ -28,7 +34,7 @@ import re
 import sys
 import threading
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote_to_bytes, urlparse
 
 import requests
 import urllib3
@@ -158,13 +164,15 @@ def send_notification(title, content):
     print("通知推送: 未找到青龙 notify.py 且未配置 TG_BOT_TOKEN/TG_USER_ID，跳过推送")
 
 
-
 class EnShanCheckIn:
     BASE_URL = "https://www.right.com.cn/forum"
     FORUM_URL = f"{BASE_URL}/forum.php"
-    SIGN_PAGE_URL = f"{BASE_URL}/erling_qd-sign_in.html"
-    SIGN_API_URL = f"{BASE_URL}/plugin.php?id=erling_qd:action&action=sign"
     CREDIT_URL = f"{BASE_URL}/home.php?mod=spacecp&ac=credit&showcredit=1"
+    RULE_LOG_URL = f"{BASE_URL}/home.php?mod=spacecp&ac=credit&op=log&suboperation=creditrulelog"
+
+    # 剔除旧 sid 与旧积分提示 Cookie, 确保 Discuz 以全新会话 ($session->isnew=true) 触发 daylogin 奖励
+    STRIP_COOKIE_SUFFIXES = ("_sid", "_creditnotice", "_creditrule", "_creditbase")
+    STRIP_COOKIE_NAMES = frozenset({"sid", "creditnotice", "creditrule", "creditbase"})
 
     USER_AGENT = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -191,9 +199,14 @@ class EnShanCheckIn:
         )
         for chunk in self.cookie.split(";"):
             item = chunk.strip()
-            if "=" in item:
-                ck_k, ck_v = item.split("=", 1)
-                self.session.cookies.set(ck_k.strip(), ck_v.strip(), domain="www.right.com.cn", path="/")
+            if "=" not in item:
+                continue
+            ck_k, ck_v = item.split("=", 1)
+            key = ck_k.strip()
+            key_lower = key.lower()
+            if key_lower in self.STRIP_COOKIE_NAMES or key_lower.endswith(self.STRIP_COOKIE_SUFFIXES):
+                continue
+            self.session.cookies.set(key, ck_v.strip(), domain="www.right.com.cn", path="/")
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
 
@@ -230,26 +243,15 @@ class EnShanCheckIn:
         text = re.sub(r"<[^>]+>", " ", cleaned)
         return re.sub(r"\s+", " ", text).strip()
 
-    @classmethod
-    def _extract_discuz_message(cls, html):
-        raw = str(html or "")
-        for pattern in (
-            r"""<div[^>]*\bid=["']messagetext["'][^>]*>([\s\S]*?)</div>""",
-            r"""<div[^>]*\bclass=["'][^"']*\b(?:alert_error|alert_info|alert_right)\b[^"']*["'][^>]*>([\s\S]*?)</div>""",
-        ):
-            matched = re.search(pattern, raw, re.IGNORECASE)
-            if matched:
-                msg = cls._strip_tags(matched.group(1))
-                msg = re.sub(
-                    r"(?:如果您的浏览器没有自动跳转[，,]?请点击此链接|点击这里返回上一页|\[?\s*点击这里返回上一页\s*\]?).*$",
-                    "",
-                    msg,
-                ).strip()
-                if msg:
-                    return msg[:160]
-        body_match = re.search(r"<body\b[^>]*>([\s\S]*?)</body>", raw, re.IGNORECASE)
-        fallback_src = body_match.group(1) if body_match else raw
-        return cls._strip_tags(fallback_src)[:160]
+    @staticmethod
+    def _decode_percent_text(raw_val):
+        raw_bytes = unquote_to_bytes(str(raw_val or "").replace("+", " "))
+        for enc in ("utf-8", "gb18030", "gbk"):
+            try:
+                return raw_bytes.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        return raw_bytes.decode("utf-8", errors="replace")
 
     @staticmethod
     def _decode_response(response):
@@ -349,20 +351,6 @@ class EnShanCheckIn:
             return False
         return any(marker in html for marker in ("请先登录", "您需要先登录才能继续本操作", "mod=logging&action=login"))
 
-    @staticmethod
-    def _extract_formhash(html):
-        patterns = (
-            r"""name=["']formhash["'][^>]*\bvalue=["']([0-9a-fA-F]+)["']""",
-            r"""value=["']([0-9a-fA-F]+)["'][^>]*\bname=["']formhash["']""",
-            r"""formhash\s*[:=]\s*["']([0-9a-fA-F]+)["']""",
-            r"""name=["']formhash["'][^>]*\bvalue=["']([^"']+)["']""",
-        )
-        for pattern in patterns:
-            matched = re.search(pattern, html, re.IGNORECASE)
-            if matched:
-                return matched.group(1)
-        return None
-
     @classmethod
     def _extract_username(cls, html):
         patterns = (
@@ -379,19 +367,6 @@ class EnShanCheckIn:
         return ""
 
     @classmethod
-    def _extract_continuous_days(cls, html):
-        plain = cls._strip_tags(html)
-        for pattern in (
-            r"已?连续签到\s*[：:]?\s*(\d+)\s*天",
-            r"连续\s*[：:]\s*(\d+)\s*天?",
-            r'erqd-[^"]*days?[^>]*>\s*(\d+)',
-        ):
-            matched = re.search(pattern, plain if "erqd-" not in pattern else html, re.IGNORECASE)
-            if matched:
-                return matched.group(1)
-        return None
-
-    @classmethod
     def _extract_credit_info(cls, html):
         plain = cls._strip_tags(html)
         coin_match = re.search(r"恩山币\s*[：:]\s*</em>\s*(\d+)", html) or re.search(r"恩山币\s*[：:]\s*(\d+)", plain)
@@ -402,65 +377,96 @@ class EnShanCheckIn:
         point = point_match.group(1) if point_match else ""
         return coin, point
 
-    def fetch_formhash_and_page(self):
-        last_err = ""
-        for url in (self.SIGN_PAGE_URL, self.FORUM_URL):
-            try:
-                resp = self._request("GET", url)
-            except Exception as exc:
-                last_err = self._format_error(exc, self.max_retries)
+    @classmethod
+    def _parse_credit_notice(cls, cookies_iter):
+        """解析 Discuz 响应下发的 *_creditnotice / *_creditrule Cookie."""
+        rule_text = ""
+        deltas = []
+        for cookie in cookies_iter:
+            name = str(getattr(cookie, "name", "") or "").lower()
+            val = str(getattr(cookie, "value", "") or "").strip()
+            if not val:
                 continue
-            html = self._decode_response(resp)
-            blocked = self._check_blocked(resp, html)
-            if blocked:
-                last_err = blocked
-                continue
-            if self._is_logged_out(html):
-                return None, html, "Cookie 已失效或未登录，请重新获取", True
-            formhash = self._extract_formhash(html)
-            if formhash:
-                return formhash, html, None, False
-            last_err = "未能从页面提取 formhash"
-        return None, "", last_err or "无法访问签到页面", False
+            if name == "creditrule" or name.endswith("_creditrule"):
+                rule_text = cls._decode_percent_text(val).strip()
+            elif name == "creditnotice" or name.endswith("_creditnotice"):
+                parts = val.split("D")
+                if len(parts) >= 9:
+                    for raw_num in parts[1:9]:
+                        try:
+                            num = int(raw_num)
+                        except ValueError:
+                            continue
+                        if num != 0:
+                            deltas.append(num)
+        triggered = ("每天登录" in rule_text) or bool(deltas)
+        return triggered, rule_text, deltas
 
     @classmethod
-    def _parse_non_json_sign_response(cls, status_code, html):
-        notice = cls._extract_discuz_message(html)
-        if any(kw in notice for kw in ("已签到", "已经签到", "今日已签", "今天已签")):
-            return True, notice, None
-        if any(kw in notice for kw in ("请先登录", "您需要先登录", "尚未登录")):
-            return False, f"Cookie 已失效或未登录 ({notice})", None
-        return False, f"签到响应异常 (HTTP {status_code}): {notice or '非 JSON 响应'}", None
+    def _parse_daylogin_rule_log(cls, html):
+        """解析「积分记录 -> 系统奖励」(creditrulelog) 中的「每天登录」行."""
+        for row_html in re.findall(r"<tr\b[^>]*>([\s\S]*?)</tr>", str(html or ""), re.IGNORECASE):
+            cells = [cls._strip_tags(td) for td in re.findall(r"<td\b[^>]*>([\s\S]*?)</td>", row_html, re.IGNORECASE)]
+            if len(cells) < 4:
+                continue
+            if "每天登录" not in cells[0]:
+                continue
+            total = cells[1] if cells[1].isdigit() else ""
+            cycle_num = cells[2] if cells[2].isdigit() else ""
+            last_time = ""
+            for cell in reversed(cells):
+                m = re.search(r"\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}", cell)
+                if m:
+                    last_time = m.group(0)
+                    break
+            return {
+                "action": cells[0],
+                "total": total,
+                "cyclenum": cycle_num,
+                "last_time": last_time,
+            }
+        return None
 
-    def do_sign(self, formhash):
-        headers = {
-            "Accept": "application/json, text/javascript, */*; q=0.01",
-            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-            "X-Requested-With": "XMLHttpRequest",
-            "Origin": "https://www.right.com.cn",
-            "Referer": self.SIGN_PAGE_URL,
-        }
+    @staticmethod
+    def _today_beijing_str():
+        return datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+
+    def trigger_daily_login(self):
         try:
-            resp = self._request("POST", self.SIGN_API_URL, data={"formhash": formhash}, headers=headers)
+            resp = self._request("GET", self.FORUM_URL)
         except Exception as exc:
-            return False, self._format_error(exc, self.max_retries), None
+            return "", False, "", [], self._format_error(exc, self.max_retries), False
 
         html = self._decode_response(resp)
         blocked = self._check_blocked(resp, html)
         if blocked:
-            return False, blocked, None
+            return "", False, "", [], blocked, False
+        if self._is_logged_out(html):
+            return "", False, "", [], "Cookie 已失效或未登录，请重新获取", True
 
+        username = self._extract_username(html)
+        triggered, rule_text, deltas = self._parse_credit_notice(resp.cookies)
+        if not triggered:
+            triggered, rule_text, deltas = self._parse_credit_notice(self.session.cookies)
+        return username, triggered, rule_text, deltas, None, False
+
+    def fetch_daylogin_log(self):
         try:
-            data = json.loads(html)
-        except ValueError:
-            return self._parse_non_json_sign_response(resp.status_code, html)
+            resp = self._request("GET", self.RULE_LOG_URL)
+        except Exception as exc:
+            return None, "", False, "", [], self._format_error(exc, self.max_retries)
 
-        if not isinstance(data, dict):
-            return False, "签到响应格式异常", None
+        html = self._decode_response(resp)
+        blocked = self._check_blocked(resp, html)
+        if blocked:
+            return None, "", False, "", [], blocked
+        if self._is_logged_out(html):
+            return None, "", False, "", [], "Cookie 已失效"
 
-        message = str(data.get("message") or ("签到成功" if data.get("success") else "签到失败")).strip()
-        continuous_days = data.get("continuous_days")
-        return bool(data.get("success")), message, continuous_days
+        username = self._extract_username(html)
+        triggered, rule_text, deltas = self._parse_credit_notice(resp.cookies)
+        record = self._parse_daylogin_rule_log(html)
+        return record, username, triggered, rule_text, deltas, None
 
     def fetch_credit_info(self):
         try:
@@ -479,37 +485,44 @@ class EnShanCheckIn:
 
     def run(self):
         if not self.cookie:
-            return "签到失败: Cookie 为空或格式无效"
+            return "登录领积分失败: Cookie 为空或格式无效"
 
-        formhash, page_html, fh_err, is_auth_err = self.fetch_formhash_and_page()
-        if is_auth_err:
-            return f"签到失败: {fh_err}"
-        if not formhash:
-            return f"签到失败: {fh_err}"
+        username, triggered, rule_text, deltas, err, is_auth_err = self.trigger_daily_login()
+        if is_auth_err or err:
+            return f"登录领积分失败: {err}"
 
-        username = self._extract_username(page_html)
-        _, sign_msg, continuous_days = self.do_sign(formhash)
-
-        if continuous_days is None:
-            continuous_days = self._extract_continuous_days(page_html)
-            if continuous_days is None:
-                try:
-                    refresh_resp = self._request("GET", f"{self.SIGN_PAGE_URL}?_={int(time.time())}")
-                    if not self._check_blocked(refresh_resp):
-                        continuous_days = self._extract_continuous_days(self._decode_response(refresh_resp))
-                except Exception:
-                    pass
+        time.sleep(1)
+        log_record, log_user, log_triggered, log_rule, log_deltas, _log_err = self.fetch_daylogin_log()
+        username = username or log_user
+        if not triggered and log_triggered:
+            triggered, rule_text, deltas = log_triggered, log_rule, log_deltas
 
         time.sleep(1)
         credit_user, coin, point, credit_err = self.fetch_credit_info()
         username = username or credit_user
 
+        today_str = self._today_beijing_str()
+        last_time = (log_record or {}).get("last_time") or ""
+        total_times = (log_record or {}).get("total") or ""
+
+        if triggered:
+            delta_sum = sum(d for d in deltas if d > 0)
+            bonus = f"+{delta_sum}" if delta_sum > 0 else "已入账"
+            label = rule_text or "每天登录"
+            login_msg = f"领取成功 ({label} {bonus})"
+        elif last_time.startswith(today_str):
+            login_msg = f"今日已领取 ({last_time})"
+        elif last_time:
+            login_msg = f"已访问论坛首页，未检测到今日新增奖励 (上次奖励: {last_time})"
+        else:
+            login_msg = "已以新会话访问论坛首页 (请核对下方积分)"
+
         rows = []
         if username:
             rows.append(("账号昵称", username))
-        rows.append(("签到结果", sign_msg))
-        if continuous_days is not None:
-            rows.append(("连续签到", f"已连续签到 {continuous_days} 天"))
+        rows.append(("每日登录", login_msg))
+        if total_times:
+            rows.append(("累计登录奖励", f"{total_times} 次"))
         if coin:
             rows.append(("恩山币", coin))
         if point:
@@ -576,14 +589,14 @@ def main():
         try:
             res = EnShanCheckIn(cookie=acc["cookie"], proxy=acc["proxy"], max_retries=max_retries).run()
         except Exception as exc:
-            res = f"签到异常: {EnShanCheckIn._format_error(exc, max_retries)}"
+            res = f"登录领积分异常: {EnShanCheckIn._format_error(exc, max_retries)}"
         block = f"{prefix}{res}"
         print(block)
         print("-" * 24)
         results.append(block)
 
     content = "\n\n".join(results)
-    title = os.getenv("ENSHAN_NOTIFY_TITLE", "恩山无线论坛每日签到").strip() or "恩山无线论坛每日签到"
+    title = os.getenv("ENSHAN_NOTIFY_TITLE", "恩山无线论坛每日登录").strip() or "恩山无线论坛每日登录"
     send_notification(title, content)
 
 

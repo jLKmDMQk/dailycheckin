@@ -431,24 +431,37 @@ class EnShanCheckIn:
     def _today_beijing_str():
         return datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
 
-    def trigger_daily_login(self):
+    def _fetch_page_and_credits(self, url):
         try:
-            resp = self._request("GET", self.FORUM_URL)
+            resp = self._request("GET", url)
         except Exception as exc:
-            return "", False, "", [], self._format_error(exc, self.max_retries), False
+            return None, self._format_error(exc, self.max_retries), False
 
         html = self._decode_response(resp)
         blocked = self._check_blocked(resp, html)
         if blocked:
-            return "", False, "", [], blocked, False
+            return None, blocked, False
         if self._is_logged_out(html):
-            return "", False, "", [], "Cookie 已失效或未登录，请重新获取", True
+            return None, "Cookie 已失效或未登录，请重新获取", True
 
         username = self._extract_username(html)
+        coin, point = self._extract_credit_info(html)
         triggered, rule_text, deltas = self._parse_credit_notice(resp.cookies)
         if not triggered:
             triggered, rule_text, deltas = self._parse_credit_notice(self.session.cookies)
-        return username, triggered, rule_text, deltas, None, False
+        return (
+            {
+                "username": username,
+                "coin": coin,
+                "point": point,
+                "triggered": triggered,
+                "rule_text": rule_text,
+                "deltas": deltas,
+                "html": html,
+            },
+            None,
+            False,
+        )
 
     def fetch_daylogin_log(self):
         try:
@@ -468,38 +481,36 @@ class EnShanCheckIn:
         record = self._parse_daylogin_rule_log(html)
         return record, username, triggered, rule_text, deltas, None
 
-    def fetch_credit_info(self):
-        try:
-            resp = self._request("GET", self.CREDIT_URL)
-        except Exception as exc:
-            return "", "", "", self._format_error(exc, self.max_retries)
-        html = self._decode_response(resp)
-        blocked = self._check_blocked(resp, html)
-        if blocked:
-            return "", "", "", blocked
-        if self._is_logged_out(html):
-            return "", "", "", "Cookie 已失效"
-        coin, point = self._extract_credit_info(html)
-        username = self._extract_username(html)
-        return username, coin, point, None
-
     def run(self):
         if not self.cookie:
             return "登录领积分失败: Cookie 为空或格式无效"
 
-        username, triggered, rule_text, deltas, err, is_auth_err = self.trigger_daily_login()
-        if is_auth_err or err:
+        # 优先单次请求积分页: 一次 GET 即可同时触发 Discuz 新会话 daylogin 奖励并读取恩山币/积分, 减少请求次数避免触发 ESA 风控
+        primary, err, is_auth_err = self._fetch_page_and_credits(self.CREDIT_URL)
+        if is_auth_err:
             return f"登录领积分失败: {err}"
 
-        time.sleep(1)
-        log_record, log_user, log_triggered, log_rule, log_deltas, _log_err = self.fetch_daylogin_log()
-        username = username or log_user
-        if not triggered and log_triggered:
-            triggered, rule_text, deltas = log_triggered, log_rule, log_deltas
+        if primary is None:
+            time.sleep(3)
+            primary, fallback_err, is_auth_err = self._fetch_page_and_credits(self.FORUM_URL)
+            if is_auth_err or primary is None:
+                return f"登录领积分失败: {fallback_err or err}"
 
-        time.sleep(1)
-        credit_user, coin, point, credit_err = self.fetch_credit_info()
-        username = username or credit_user
+        username = primary["username"]
+        coin = primary["coin"]
+        point = primary["point"]
+        triggered = primary["triggered"]
+        rule_text = primary["rule_text"]
+        deltas = primary["deltas"]
+
+        # 仅当首请求未下发 creditnotice (例如今日此前已登录过) 时, 间隔 3s 补查一次系统奖励明细以确认今日状态
+        log_record = None
+        if not triggered:
+            time.sleep(3)
+            log_record, log_user, log_triggered, log_rule, log_deltas, _log_err = self.fetch_daylogin_log()
+            username = username or log_user
+            if log_triggered:
+                triggered, rule_text, deltas = log_triggered, log_rule, log_deltas
 
         today_str = self._today_beijing_str()
         last_time = (log_record or {}).get("last_time") or ""
@@ -513,9 +524,9 @@ class EnShanCheckIn:
         elif last_time.startswith(today_str):
             login_msg = f"今日已领取 ({last_time})"
         elif last_time:
-            login_msg = f"已访问论坛首页，未检测到今日新增奖励 (上次奖励: {last_time})"
+            login_msg = f"已访问触发，未检测到今日新增奖励 (上次奖励: {last_time})"
         else:
-            login_msg = "已以新会话访问论坛首页 (请核对下方积分)"
+            login_msg = "今日已触发或已领取 (未检测到新增 creditnotice)"
 
         rows = []
         if username:
@@ -527,8 +538,6 @@ class EnShanCheckIn:
             rows.append(("恩山币", coin))
         if point:
             rows.append(("积分", point))
-        if not coin and not point and credit_err:
-            rows.append(("积分查询", credit_err))
 
         return "\n".join(f"{name}: {value}" for name, value in rows)
 

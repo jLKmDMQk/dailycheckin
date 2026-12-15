@@ -26,7 +26,7 @@ cron: 0 5 0 * * *
 """
 
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import importlib
@@ -498,6 +498,25 @@ class WPSCheckIn:
             return raw
         return None
 
+    @staticmethod
+    def _extract_total_days(payload):
+        if not isinstance(payload, dict):
+            return None
+        for key in ("total_days", "total_clock_in_days", "clock_in_days", "all_days"):
+            raw = payload.get(key)
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+                return raw
+        return None
+
+    @staticmethod
+    def _format_applet_days_note(days, total_days=None):
+        if not (isinstance(days, int) and days > 0):
+            return ""
+        cycle_part = f"本轮第 {days}/7 天" if days <= 7 else f"连续 {days} 天"
+        if isinstance(total_days, int) and total_days > days:
+            return f" ({cycle_part}，累计 {total_days} 天)"
+        return f" ({cycle_part})"
+
     def _claim_applet_rewards(self, reward_items, s_key, hmac_secret):
         if not isinstance(reward_items, list):
             return []
@@ -530,11 +549,13 @@ class WPSCheckIn:
     def run_applet_sign(self):
         s_key = self.APPLET_DEFAULT_SKEY
         pre_days = None
+        total_days = None
         reward_items = []
         info_d, _ = self._fetch_applet_info()
         if info_d is not None:
             s_key = str(info_d.get("s_key") or s_key)
             pre_days = self._extract_continuous_days(info_d)
+            total_days = self._extract_total_days(info_d)
             reward_items = ((info_d.get("reward_list") or {}).get("list")) or []
 
         hmac_secret = self._fetch_applet_hmac_secret()
@@ -553,23 +574,27 @@ class WPSCheckIn:
         status = ""
         if data.get("result") == "ok":
             days = self._extract_continuous_days(data.get("data"))
+            post_total = self._extract_total_days(data.get("data"))
+            if post_total is not None:
+                total_days = post_total
             if not days:
                 post_d, _ = self._fetch_applet_info()
                 if post_d is not None:
                     s_key = str(post_d.get("s_key") or s_key)
                     days = self._extract_continuous_days(post_d)
+                    post_total = self._extract_total_days(post_d)
+                    if post_total is not None:
+                        total_days = post_total
                     post_rewards = ((post_d.get("reward_list") or {}).get("list")) or []
                     if post_rewards:
                         reward_items = post_rewards
                 elif pre_days is not None:
-                    days = pre_days + 1
-            days_note = f" (连续 {days} 天)" if isinstance(days, int) and days > 0 else ""
-            status = f"打卡成功{days_note}"
+                    days = (pre_days % 7) + 1 if pre_days >= 7 else pre_days + 1
+            status = f"打卡成功{self._format_applet_days_note(days, total_days)}"
         else:
             msg = str(data.get("msg") or "")
             if any(kw in msg.lower() for kw in ("clocked", "已签到", "已打卡", "duplicate")):
-                days_note = f" (连续 {pre_days} 天)" if isinstance(pre_days, int) and pre_days > 0 else ""
-                status = f"今日已打卡{days_note}"
+                status = f"今日已打卡{self._format_applet_days_note(pre_days, total_days)}"
             elif self._is_auth_error(data):
                 return "登录失效 (缺少有效 wps_sid)"
             else:
@@ -697,55 +722,188 @@ class WPSCheckIn:
             break
         return rewards
 
+    @staticmethod
+    def _resolve_fragment_sign_date(item):
+        tz_cn = timezone(timedelta(hours=8))
+        server_ts = WPSCheckIn._to_int((item or {}).get("server_time"), 0)
+        if server_ts > 10**12:
+            server_ts //= 1000
+        dt = datetime.fromtimestamp(server_ts, tz=tz_cn) if server_ts > 0 else datetime.now(tz=tz_cn)
+        return dt.strftime("%Y-%m-%d")
+
+    @classmethod
+    def _find_fragment_collect_item(cls, items):
+        fallback = None
+        for item in items or []:
+            if not isinstance(item, dict) or not isinstance(item.get("fragment_collect"), dict):
+                continue
+            fc = item["fragment_collect"]
+            records = fc.get("sign_records") or []
+            if fallback is None:
+                fallback = item
+            if not records:
+                continue
+            sign_date = cls._resolve_fragment_sign_date(item)
+            has_today = any(isinstance(r, dict) and r.get("sign_date") == sign_date for r in records)
+            if item.get("type") == 42 or has_today:
+                return item
+            fallback = item
+        return fallback
+
+    @staticmethod
+    def _count_fragment_signed_days(fc):
+        records = (fc or {}).get("sign_records") or []
+        return sum(1 for r in records if isinstance(r, dict) and r.get("sign_status") == "signed")
+
+    @staticmethod
+    def _is_series_restart_error(reason):
+        text = str(reason or "").lower()
+        return any(
+            kw in text
+            for kw in ("no more sign config", "not in series", "series records", "series expired", "sign_series")
+        )
+
+    def _claim_fragment_reward(self, portal, item, series_id):
+        if not self.csrf or not series_id:
+            return False, ""
+        res, err = self._post_rubik_action(
+            portal,
+            item.get("number", ""),
+            item.get("component_node_id", ""),
+            comp_type=42,
+            action="fragment_collect.receive",
+            body_key="fragment_collect",
+            body_val={"series_id": series_id},
+        )
+        if err or not res or res.get("result") != "ok":
+            return False, err or str((res or {}).get("msg") or "")
+        inner = (res.get("data") or {}).get("fragment_collect") or {}
+        if inner.get("success"):
+            reward_name = str(inner.get("reward_name") or inner.get("reason") or "7天会员奖励").strip()
+            return True, reward_name
+        return False, str(inner.get("reason") or inner.get("send_msg") or inner.get("message") or "")
+
+    def _exec_fragment_sign_in(self, portal, item, sign_date, series_id, *, is_new_series):
+        res, s_err = self._post_rubik_action(
+            portal,
+            item.get("number", ""),
+            item.get("component_node_id", ""),
+            comp_type=42,
+            action="fragment_collect.sign_in",
+            body_key="fragment_collect",
+            body_val={
+                "sign_date": sign_date,
+                "series_id": series_id,
+                "is_new_sign_series": is_new_series,
+            },
+        )
+        if s_err:
+            return False, s_err, False
+        inner = (res.get("data") or {}).get("fragment_collect") or {}
+        if res.get("result") == "ok" and inner.get("success"):
+            return True, "", False
+        if "Duplicate" in str(res.get("msg") or ""):
+            return True, "duplicate", True
+        reason = inner.get("reason") or res.get("msg") or "未成功"
+        return False, str(reason), False
+
+    def _run_fragment_collect(self, portal, items):
+        notes = []
+        fc_item = self._find_fragment_collect_item(items)
+        if not fc_item:
+            return items, notes
+
+        fc = fc_item["fragment_collect"]
+        series_id = str(fc.get("sign_series_id") or "")
+        signed_days = self._count_fragment_signed_days(fc)
+
+        # 若上一轮已签满 7 天尚未领奖, 先领取第 7 天会员奖励并刷新活动状态以开启新一轮
+        if signed_days >= 7 and self.csrf and series_id:
+            claimed, reward_info = self._claim_fragment_reward(portal, fc_item, series_id)
+            if claimed:
+                notes.append(f"领取第7天奖励: {reward_info}")
+                refreshed_items, _ = self._get_rubik_page_info(portal)
+                if refreshed_items:
+                    items = refreshed_items
+                    new_item = self._find_fragment_collect_item(items)
+                    if new_item:
+                        fc_item = new_item
+                        fc = fc_item["fragment_collect"]
+                        series_id = str(fc.get("sign_series_id") or "")
+                        signed_days = self._count_fragment_signed_days(fc)
+
+        sign_date = self._resolve_fragment_sign_date(fc_item)
+        records = fc.get("sign_records") or []
+        today_rec = next((r for r in records if isinstance(r, dict) and r.get("sign_date") == sign_date), None)
+
+        if today_rec and today_rec.get("sign_status") == "signed":
+            day_note = f" (本轮第 {signed_days}/7 天)" if signed_days > 0 else ""
+            notes.append(f"打卡领会员: 今日已签{day_note}")
+            return items, notes
+
+        if not self.csrf:
+            notes.append("打卡领会员: 缺少 act_csrf_token，跳过")
+            return items, notes
+
+        # 若仍停留在已满 7 天旧周期或无 series_id, 直接以新周期参数开启
+        start_new = (not series_id) or (signed_days >= 7)
+        init_date = "" if (start_new and series_id) else sign_date
+        ok, reason, is_dup = self._exec_fragment_sign_in(
+            portal,
+            fc_item,
+            init_date,
+            series_id,
+            is_new_series=start_new,
+        )
+
+        # 旧周期已满/断签/过期 (如 no more sign config available / not in series records) 自动开启新一轮重试
+        if not ok and self._is_series_restart_error(reason):
+            ok, reason, is_dup = self._exec_fragment_sign_in(
+                portal,
+                fc_item,
+                "",
+                series_id,
+                is_new_series=True,
+            )
+            if not ok and self._is_series_restart_error(reason):
+                ok, reason, is_dup = self._exec_fragment_sign_in(
+                    portal,
+                    fc_item,
+                    sign_date,
+                    "",
+                    is_new_series=True,
+                )
+
+        if not ok:
+            notes.append(f"打卡领会员: {reason}")
+        elif is_dup:
+            notes.append("打卡领会员: 今日已签")
+        else:
+            # 签到成功后刷新页面状态, 获取本轮最新天数, 若恰好满 7 天立刻领取会员奖励
+            post_items, _ = self._get_rubik_page_info(portal)
+            post_days = None
+            claimed_msg = ""
+            if post_items:
+                items = post_items
+                post_item = self._find_fragment_collect_item(items)
+                if post_item:
+                    post_fc = post_item["fragment_collect"]
+                    post_days = self._count_fragment_signed_days(post_fc)
+                    post_series = str(post_fc.get("sign_series_id") or series_id)
+                    if post_days >= 7 and post_series:
+                        claimed, reward_info = self._claim_fragment_reward(portal, post_item, post_series)
+                        if claimed:
+                            claimed_msg = f"；领取第7天奖励: {reward_info}"
+            day_note = f" (本轮第 {post_days}/7 天)" if isinstance(post_days, int) and post_days > 0 else ""
+            notes.append(f"打卡领会员: 签到成功{day_note}{claimed_msg}")
+        return items, notes
+
     def run_benefits(self, portal):
         items, err = self._get_rubik_page_info(portal)
         if err:
             return f"失败 ({err})"
 
-        notes = []
-        for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("fragment_collect"), dict):
-                continue
-            fc = item["fragment_collect"]
-            records = fc.get("sign_records") or []
-            sign_date = time.strftime("%Y-%m-%d", time.localtime())
-            server_ts = self._to_int(item.get("server_time"), 0)
-            if server_ts > 10**12:
-                server_ts //= 1000
-            if server_ts > 0:
-                sign_date = time.strftime("%Y-%m-%d", time.localtime(server_ts))
-            today_rec = next((r for r in records if r.get("sign_date") == sign_date), None)
-            if today_rec and today_rec.get("sign_status") == "signed":
-                notes.append("打卡领会员: 今日已签")
-            elif not self.csrf:
-                notes.append("打卡领会员: 缺少 act_csrf_token，跳过")
-            else:
-                series_id = str(fc.get("sign_series_id") or "")
-                res, s_err = self._post_rubik_action(
-                    portal,
-                    item.get("number", ""),
-                    item.get("component_node_id", ""),
-                    comp_type=42,
-                    action="fragment_collect.sign_in",
-                    body_key="fragment_collect",
-                    body_val={
-                        "sign_date": sign_date,
-                        "series_id": series_id,
-                        "is_new_sign_series": not bool(series_id),
-                    },
-                )
-                if s_err:
-                    notes.append(f"打卡领会员: {s_err}")
-                elif res.get("result") == "ok" and ((res.get("data") or {}).get("fragment_collect") or {}).get(
-                    "success"
-                ):
-                    notes.append("打卡领会员: 签到成功")
-                elif "Duplicate" in str(res.get("msg") or ""):
-                    notes.append("打卡领会员: 今日已签")
-                else:
-                    reason = ((res.get("data") or {}).get("fragment_collect") or {}).get("reason") or res.get("msg")
-                    notes.append(f"打卡领会员: {reason or '未成功'}")
-            break
+        items, notes = self._run_fragment_collect(portal, items)
 
         for item in items:
             if not isinstance(item, dict) or not isinstance(item.get("divide_prize"), dict):

@@ -318,27 +318,29 @@
       const queryKeys = Object.keys(q);
       const authScheme = authHeader ? authHeader.split(/\s+/)[0] : "";
 
+      const validTokenRe = /^[A-Za-z0-9._~+\/=-]{16,512}$/;
       let accessKey = String(q.access_key || "").trim();
       let src = "query";
-      if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey) && authHeader) {
-        const m = authHeader.match(/^(?:identify_v1|bearer)\s+([0-9a-fA-F]{16,64})$/i);
+      if (!validTokenRe.test(accessKey)) {
+        accessKey = "";
+      }
+      if (!accessKey && authHeader) {
+        const m = authHeader.match(/^(?:identify_v1|bearer)\s+([A-Za-z0-9._~+\/=-]{16,512})$/i);
         if (m) {
           accessKey = m[1].trim();
           src = "header";
         }
       }
-      if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey) && metaBin.access_key) {
-        if (/^[0-9a-fA-F]{16,64}$/.test(metaBin.access_key)) {
-          accessKey = metaBin.access_key;
-          src = "meta_bin";
-        }
+      if (!accessKey && metaBin.access_key && validTokenRe.test(metaBin.access_key)) {
+        accessKey = metaBin.access_key;
+        src = "meta_bin";
       }
 
       console.log(
         `[bilibili_app] hit ${urlNoQuery} | q=[${queryKeys.join(",")}] | h=[${headerKeys.join(",")}] | auth=${authScheme || "none"} | metaBin=${Boolean(metaBinRaw)} | matched=${accessKey ? `${src}(len=${accessKey.length})` : "no"}`
       );
 
-      if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey)) return null;
+      if (!accessKey) return null;
       const appkey = String(q.appkey || "").trim();
       const hdrAppKey = pickHeader("app-key").toLowerCase();
       const mobiApp =

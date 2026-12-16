@@ -528,31 +528,121 @@
       envName: "BILI_ACCESS_KEY",
       remarks: "哔哩哔哩App自动抓取",
       extract(cookie, cMap) {
+        function decodeB64Bytes(b64) {
+          const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+          const clean = String(b64 || "")
+            .replace(/-/g, "+")
+            .replace(/_/g, "/")
+            .replace(/[^A-Za-z0-9+/]/g, "");
+          const out = [];
+          let buf = 0;
+          let bits = 0;
+          for (let i = 0; i < clean.length; i++) {
+            const val = chars.indexOf(clean[i]);
+            if (val < 0) continue;
+            buf = (buf << 6) | val;
+            bits += 6;
+            if (bits >= 8) {
+              bits -= 8;
+              out.push((buf >> bits) & 0xff);
+            }
+          }
+          return out;
+        }
+        function decodeBiliMetaBin(b64) {
+          const out = {};
+          const bytes = decodeB64Bytes(b64);
+          let i = 0;
+          function readVarint() {
+            let res = 0;
+            let shift = 0;
+            while (i < bytes.length && shift < 35) {
+              const b = bytes[i++];
+              res += (b & 0x7f) * Math.pow(2, shift);
+              if ((b & 0x80) === 0) return res;
+              shift += 7;
+            }
+            return res;
+          }
+          while (i < bytes.length) {
+            const tag = readVarint();
+            const field = tag >>> 3;
+            const wire = tag & 7;
+            if (wire === 0) {
+              const v = readVarint();
+              if (field === 4 && v > 0) out.build = String(v);
+            } else if (wire === 2) {
+              const len = readVarint();
+              if (len < 0 || i + len > bytes.length) break;
+              let s = "";
+              for (let j = 0; j < len; j++) s += String.fromCharCode(bytes[i + j]);
+              i += len;
+              if (field === 1) out.access_key = s.trim();
+              else if (field === 2) out.mobi_app = s.trim();
+              else if (field === 6) out.buvid = s.trim();
+              else if (field === 7) out.platform = s.trim();
+            } else if (wire === 5) {
+              i += 4;
+            } else if (wire === 1) {
+              i += 8;
+            } else {
+              break;
+            }
+          }
+          return out;
+        }
+
+        const urlNoQuery = url.split("?")[0];
         let q = {};
         try {
           q = parseQuery(url);
         } catch (_) {
           q = {};
         }
+        const authHeader = pickHeader("authorization");
+        const metaBinRaw = pickHeader("x-bili-metadata-bin");
+        const metaBin = metaBinRaw ? decodeBiliMetaBin(metaBinRaw) : {};
+        const headerKeys = Object.keys(headers).map((k) => k.toLowerCase());
+        const queryKeys = Object.keys(q);
+        const authScheme = authHeader ? authHeader.split(/\s+/)[0] : "";
+
         let accessKey = String(q.access_key || "").trim();
         let src = "query";
-        if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey)) {
-          const authHeader = pickHeader("authorization");
+        if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey) && authHeader) {
           const m = authHeader.match(/^(?:identify_v1|bearer)\s+([0-9a-fA-F]{16,64})$/i);
           if (m) {
             accessKey = m[1].trim();
             src = "header";
           }
         }
+        if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey) && metaBin.access_key) {
+          if (/^[0-9a-fA-F]{16,64}$/.test(metaBin.access_key)) {
+            accessKey = metaBin.access_key;
+            src = "meta_bin";
+          }
+        }
+
+        console.log(
+          `[bilibili_app] hit ${urlNoQuery} | q=[${queryKeys.join(",")}] | h=[${headerKeys.join(",")}] | auth=${authScheme || "none"} | metaBin=${Boolean(metaBinRaw)} | matched=${accessKey ? `${src}(len=${accessKey.length})` : "no"}`
+        );
+
         if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey)) return null;
         const appkey = String(q.appkey || "").trim();
         const hdrAppKey = pickHeader("app-key").toLowerCase();
-        const mobiApp = String(q.mobi_app || "").trim() || (hdrAppKey === "iphone" || hdrAppKey === "android" ? hdrAppKey : "");
+        const mobiApp =
+          String(q.mobi_app || "").trim() ||
+          metaBin.mobi_app ||
+          (hdrAppKey === "iphone" || hdrAppKey === "android" ? hdrAppKey : "");
         const platform =
           String(q.platform || "").trim() ||
+          metaBin.platform ||
           (mobiApp === "iphone" ? "ios" : mobiApp === "android" ? "android" : "");
-        const build = String(q.build || "").trim();
-        const buvid = pickHeader("buvid") || String(q.buvid || "").trim() || getCookieCI(cMap, "buvid3");
+        const build = String(q.build || "").trim() || metaBin.build || "";
+        const buvid =
+          pickHeader("buvid") ||
+          metaBin.buvid ||
+          String(q.buvid || "").trim() ||
+          getCookieCI(cMap, "buvid3");
         const ua = pickHeader("user-agent");
         const payload = { access_key: accessKey };
         if (appkey) payload.appkey = appkey;
@@ -1012,6 +1102,9 @@
     prevRichness > extracted.richness ||
     (prevRichness === extracted.richness && (prev.extraKey || "") === extraKey);
   if (withinWindow && prev.coreKey === extracted.coreKey && sameOrPoorer) {
+    if (siteKey === "bilibili_app") {
+      console.log(`[bilibili_app] dedup skipped (richness=${extracted.richness} <= ${prevRichness} within 60s)`);
+    }
     $done({});
     return;
   }

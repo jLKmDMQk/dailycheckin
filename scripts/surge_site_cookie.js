@@ -7,7 +7,8 @@
  *   - smzdm    -> SMZDM_COOKIE  (什么值得买)
  *   - enshan   -> ENSHAN_COOKIE (恩山无线论坛)
  *   - nga      -> NGA_COOKIE    (NGA 玩家社区，支持 Cookie 与 App POST 表单双提取)
- *   - bilibili -> BILI_COOKIE   (哔哩哔哩，同时自动同步匹配 BILI_UA)
+ *   - bilibili     -> BILI_COOKIE         (哔哩哔哩，同时自动同步匹配 BILI_UA)
+ *   - bilibili_app -> BILI_ACCESS_KEY     (哔哩哔哩 App 登录态 access_key，用于 App 分享通道)
  *   - wps      -> WPS_COOKIE    (WPS)
  *   - macked   -> MACKED_COOKIE (MacKed)
  *   - nodeseek -> NS_COOKIE     (NodeSeek)
@@ -25,7 +26,7 @@
  *   - 配置后仅向你自己填写的 ql_url 发起青龙 Open API 请求，不向任何第三方发送数据。
  *
  * ===== 参数说明 (argument) =====
- * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/wps/macked/nodeseek/deepflood/naixi/aliyunpan/qqmusic/mishop/youpin/geelygalaxy/geelygric)
+ * - site             : 站点标识 (v2ex/iqiyi/smzdm/enshan/nga/bilibili/bilibili_app/wps/macked/nodeseek/deepflood/naixi/aliyunpan/qqmusic/mishop/youpin/geelygalaxy/geelygric)
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则仅本地复制)
  * - ql_client_id     : 青龙应用 Client ID (权限只需勾选「环境变量」)
  * - ql_client_secret : 青龙应用 Client Secret
@@ -519,6 +520,47 @@
             ? [{ envName: "BILI_UA", value: ua, remarks: "哔哩哔哩自动抓取UA" }]
             : [],
           status: `SESSDATA: ✅ | bili_jct: ✅ | ${devFlags}${ua ? " | UA✅" : ""}`,
+        };
+      },
+    },
+    bilibili_app: {
+      title: "哔哩哔哩App",
+      envName: "BILI_ACCESS_KEY",
+      remarks: "哔哩哔哩App自动抓取",
+      extract(cookie, cMap) {
+        let q = {};
+        try {
+          q = parseQuery(url);
+        } catch (_) {
+          q = {};
+        }
+        const accessKey = String(q.access_key || "").trim();
+        if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey)) return null;
+        const appkey = String(q.appkey || "").trim();
+        const mobiApp = String(q.mobi_app || "").trim();
+        const platform = String(q.platform || "").trim();
+        const build = String(q.build || "").trim();
+        const buvid = pickHeader("buvid") || String(q.buvid || "").trim() || getCookieCI(cMap, "buvid3");
+        const ua = pickHeader("user-agent");
+        const payload = { access_key: accessKey };
+        if (appkey) payload.appkey = appkey;
+        if (mobiApp) payload.mobi_app = mobiApp;
+        if (platform) payload.platform = platform;
+        if (build) payload.build = build;
+        if (buvid) payload.buvid = buvid;
+        if (ua) payload.ua = ua;
+        return {
+          value: JSON.stringify(payload),
+          coreKey: accessKey,
+          richness:
+            2 +
+            (appkey ? 1 : 0) +
+            (mobiApp ? 1 : 0) +
+            (platform ? 1 : 0) +
+            (build ? 1 : 0) +
+            (buvid ? 1 : 0) +
+            (ua ? 1 : 0),
+          status: `access_key: ✅ | appkey: ${appkey ? "✅" : "默认"} | buvid: ${buvid ? "✅" : "⚠️"} | UA: ${ua ? "✅" : "默认"}`,
         };
       },
     },

@@ -34,7 +34,10 @@ cron: 0 5 0 * * *
    - 设为 true 开启银瓜子换硬币
 9. BILI_UA (可选)
    - 自定义 User-Agent (JSON 单账号 ua 字段优先, 建议与抓包浏览器保持一致)
-10. BILI_PROXY / BILI_RETRY / BILI_NOTIFY_TITLE (可选)
+10. BILI_ACCESS_KEY (可选, 同时兼容 BILIBILI_ACCESS_KEY)
+   - B站 App 登录态 access_key (纯字符串或 Surge 抓包生成的 JSON 对象; 也可在 BILI_COOKIE JSON 中按账号填 access_key)
+   - 配置后分享任务自动改走官方 App 接口 (app.bilibili.com/x/v2/view/share/complete), 可避开 Web 端 share/add -403 风控
+11. BILI_PROXY / BILI_RETRY / BILI_NOTIFY_TITLE (可选)
    - 代理地址 / 网络重试次数 (默认 3) / 通知标题 (默认「哔哩哔哩每日签到」)
 """
 
@@ -49,6 +52,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 from urllib.parse import quote, urlencode, urlparse
 
 import requests
@@ -209,6 +213,54 @@ class BiliBiliCheckIn:
     LIVE_WALLET_URL = (
         "https://api.live.bilibili.com/xlive/revenue/v1/wallet/myWallet?need_bp=1&need_metal=1&platform=pc"
     )
+    APP_SHARE_CLICK_URL = "https://app.bilibili.com/x/v2/view/share/click"
+    APP_SHARE_COMPLETE_URL = "https://app.bilibili.com/x/v2/view/share/complete"
+    APP_ACCOUNT_MINE_URL = "https://app.bilibili.com/x/v2/account/mine"
+
+    DEFAULT_IOS_APPKEY = "27eb53fc9058f8c3"
+    DEFAULT_ANDROID_APPKEY = "1d8b6e7d45233436"
+    APP_SIGN_PROFILES = (
+        (
+            "27eb53fc9058f8c3",
+            (
+                "c2ed53a74eeefe3cf99fbd01d8c9c375",
+                "iphone",
+                "ios",
+                "81500100",
+                "bili-universal/81500100 CFNetwork/1496.0.7 Darwin/23.5.0",
+            ),
+        ),
+        (
+            "4ebafd7c4951b366",
+            (
+                "8cb98205e9b2ad3669aad0fce12a4c13",
+                "iphone",
+                "ios",
+                "81500100",
+                "bili-universal/81500100 CFNetwork/1496.0.7 Darwin/23.5.0",
+            ),
+        ),
+        (
+            "1d8b6e7d45233436",
+            (
+                "560c52ccd288fed045859ed18bffd973",
+                "android",
+                "android",
+                "8150300",
+                "Mozilla/5.0 BiliDroid/8.15.0 (bbcallen@gmail.com)",
+            ),
+        ),
+        (
+            "783bbb7264451d82",
+            (
+                "2653583c8873dea268ab9386918b1d65",
+                "android",
+                "android",
+                "8150300",
+                "Mozilla/5.0 BiliDroid/8.15.0 (bbcallen@gmail.com)",
+            ),
+        ),
+    )
 
     USER_AGENT = (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -307,6 +359,7 @@ class BiliBiliCheckIn:
         select_like=False,
         up_ids=None,
         ua="",
+        app_auth=None,
         proxy="",
         max_retries=DEFAULT_RETRIES,
     ):
@@ -325,10 +378,13 @@ class BiliBiliCheckIn:
         self.select_like = bool(select_like)
         self.up_ids = self._normalize_up_ids(up_ids)
         self.ua = str(ua or "").strip() or self.USER_AGENT
+        self.app_auth = self._parse_app_auth(app_auth)
+        self.access_key = self.app_auth.get("access_key", "")
         self.proxy = proxy
         self.max_retries = max(0, int(max_retries))
         self._wbi_keys = ("", "")
         self._watched_seconds = {}
+        self._app_session = None
 
         base_headers = {
             "User-Agent": self.ua,
@@ -343,6 +399,38 @@ class BiliBiliCheckIn:
         self.session.headers.update(base_headers)
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
+
+    @staticmethod
+    def _parse_app_auth(raw):
+        if not raw:
+            return {}
+        data = None
+        if isinstance(raw, dict):
+            data = raw
+        elif isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                return {}
+            if text.startswith("{"):
+                try:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict):
+                        data = parsed
+                except json.JSONDecodeError:
+                    data = None
+            if data is None:
+                return {"access_key": text}
+        if not isinstance(data, dict):
+            return {}
+        access_key = str(data.get("access_key") or data.get("access_token") or "").strip()
+        if not access_key:
+            return {}
+        out = {"access_key": access_key}
+        for field in ("appkey", "mobi_app", "platform", "build", "buvid", "ua"):
+            val = str(data.get(field) or "").strip()
+            if val:
+                out[field] = val
+        return out
 
     @staticmethod
     def _build_sec_ch_ua_headers(ua):
@@ -497,7 +585,8 @@ class BiliBiliCheckIn:
             return f"网络连接失败{suffix}"
         return f"{type(exc).__name__}{suffix}"
 
-    def _request_json(self, method, url, **kwargs):
+    def _request_json(self, method, url, *, session=None, **kwargs):
+        client = session or self.session
         kwargs.setdefault("timeout", self.TIMEOUT)
         kwargs.setdefault("verify", resolve_tls_verify("BILI_INSECURE_TLS"))
         kwargs.setdefault("allow_redirects", False)
@@ -509,7 +598,7 @@ class BiliBiliCheckIn:
         last_exc = None
         for attempt in range(self.max_retries + 1):
             try:
-                resp = self.session.request(method, url, **kwargs)
+                resp = client.request(method, url, **kwargs)
                 if resp.status_code in self.RETRY_STATUS_CODES and attempt < self.max_retries:
                     delay = 2 ** (attempt + 1)
                     retry_after = resp.headers.get("Retry-After", "")
@@ -518,7 +607,7 @@ class BiliBiliCheckIn:
                     print(
                         f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} HTTP {resp.status_code}，{delay}s 后重试"
                     )
-                    self.session.close()
+                    client.close()
                     time.sleep(delay)
                     continue
                 if resp.status_code == 412:
@@ -538,7 +627,7 @@ class BiliBiliCheckIn:
                         f"[重试 {attempt + 1}/{self.max_retries}] {urlparse(url).path} "
                         f"{self._format_error(exc)}，{delay}s 后重试"
                     )
-                    self.session.close()
+                    client.close()
                     time.sleep(delay)
                     continue
                 return None, self._format_error(exc, self.max_retries)
@@ -793,11 +882,141 @@ class BiliBiliCheckIn:
             return f"观看《{video['title'][:24]}》成功 ({played}s)"
         return f"失败 ({data.get('message') or data.get('code')})"
 
+    @staticmethod
+    def _sign_app_params(params, appsec):
+        clean = {str(k): "" if v is None else str(v) for k, v in params.items() if k != "sign"}
+        query = urlencode(sorted(clean.items()))
+        clean["sign"] = hashlib.md5(f"{query}{appsec}".encode()).hexdigest()
+        return clean
+
+    def _resolve_app_profile(self):
+        profiles = dict(self.APP_SIGN_PROFILES)
+        raw_appkey = self.app_auth.get("appkey", "")
+        raw_platform = self.app_auth.get("platform", "").lower()
+        raw_mobi_app = self.app_auth.get("mobi_app", "").lower()
+        if raw_appkey in profiles:
+            appkey = raw_appkey
+        elif "android" in raw_platform or "android" in raw_mobi_app:
+            appkey = self.DEFAULT_ANDROID_APPKEY
+        else:
+            appkey = self.DEFAULT_IOS_APPKEY
+        appsec, def_mobi_app, def_platform, def_build, def_ua = profiles[appkey]
+        mobi_app = self.app_auth.get("mobi_app") or def_mobi_app
+        platform = self.app_auth.get("platform") or def_platform
+        build = self.app_auth.get("build") or def_build
+        app_ua = self.app_auth.get("ua") or def_ua
+        buvid = self.app_auth.get("buvid") or self._get_cookie("buvid3")
+        return {
+            "appkey": appkey,
+            "appsec": appsec,
+            "mobi_app": mobi_app,
+            "platform": platform,
+            "build": build,
+            "ua": app_ua,
+            "buvid": buvid,
+        }
+
+    def _get_app_session(self, profile):
+        if self._app_session is None:
+            sess = requests.Session()
+            headers = {
+                "User-Agent": profile["ua"],
+                "APP-KEY": profile["mobi_app"],
+                "env": "prod",
+                "Accept": "*/*",
+                "Accept-Language": "zh-Hans-CN;q=1.0",
+            }
+            if profile["buvid"]:
+                headers["Buvid"] = profile["buvid"]
+            sess.headers.update(headers)
+            if self.proxy:
+                sess.proxies.update({"http": self.proxy, "https": self.proxy})
+            self._app_session = sess
+        return self._app_session
+
+    def _verify_app_access_key(self, profile):
+        params = self._sign_app_params(
+            {
+                "access_key": self.access_key,
+                "appkey": profile["appkey"],
+                "build": profile["build"],
+                "mobi_app": profile["mobi_app"],
+                "platform": profile["platform"],
+                "ts": int(time.time()),
+            },
+            profile["appsec"],
+        )
+        data, err = self._request_json(
+            "GET",
+            self.APP_ACCOUNT_MINE_URL,
+            session=self._get_app_session(profile),
+            params=params,
+        )
+        if err or not data:
+            return None, err
+        if data.get("code") != 0:
+            return 0, str(data.get("message") or data.get("code"))
+        return self._to_int((data.get("data") or {}).get("mid"), 0), ""
+
+    def _do_share_app(self, video):
+        profile = self._resolve_app_profile()
+        app_session = self._get_app_session(profile)
+        is_ios = profile["platform"].lower() == "ios" or "iphone" in profile["mobi_app"].lower()
+        trace_id = uuid.uuid4().hex.upper() if is_ios else uuid.uuid4().hex
+        base_payload = {
+            "access_key": self.access_key,
+            "appkey": profile["appkey"],
+            "build": profile["build"],
+            "c_locale": "zh_CN",
+            "from": "7",
+            "from_spmid": "tm.recommend.0.0",
+            "mobi_app": profile["mobi_app"],
+            "oid": str(video["aid"]),
+            "platform": profile["platform"],
+            "s_locale": "zh-Hans_CN" if is_ios else "zh_CN",
+            "share_channel": "qq",
+            "share_trace_id": trace_id,
+            "spmid": "main.ugc-video-detail.0.0",
+            "type": "av",
+        }
+        if is_ios:
+            base_payload["actionKey"] = "appkey"
+            base_payload["device"] = "phone"
+
+        click_payload = self._sign_app_params({**base_payload, "ts": int(time.time())}, profile["appsec"])
+        try:
+            self._request_json("POST", self.APP_SHARE_CLICK_URL, session=app_session, data=click_payload)
+        except Exception:
+            pass
+        time.sleep(random.uniform(0.8, 1.8))
+
+        complete_payload = self._sign_app_params({**base_payload, "ts": int(time.time())}, profile["appsec"])
+        data, err = self._request_json("POST", self.APP_SHARE_COMPLETE_URL, session=app_session, data=complete_payload)
+        if err:
+            return f"失败 (App通道: {err})"
+        code = data.get("code")
+        msg = str(data.get("message") or "").strip()
+        if code == -403:
+            return f"跳过 (App通道分享风控 -403: {msg or '账号异常'}，本次不重试，不影响其他任务)"
+        if code != 0:
+            return f"失败 (App通道: {msg or code})"
+
+        time.sleep(1.0)
+        if self.get_reward_status().get("share"):
+            return f"分享《{video['title'][:24]}》成功 (App通道，+5经验已确认)"
+        mid, _ = self._verify_app_access_key(profile)
+        if mid == 0:
+            return "失败 (App通道 access_key 已失效或无效，请重新打开 B站 App 抓包更新 BILI_ACCESS_KEY)"
+        return f"已提交《{video['title'][:24]}》 (App通道返回成功，奖励状态暂未刷新，请核对今日经验)"
+
     def do_share(self, video, already_done=False):
         if already_done:
             return "今日已完成"
         if not video:
             return "失败 (未获取到候选视频)"
+        if self.access_key:
+            return self._do_share_app(video)
+
         video_referer = f"https://www.bilibili.com/video/{video.get('bvid', '')}/"
         try:
             self._request_json(
@@ -841,12 +1060,12 @@ class BiliBiliCheckIn:
             if missing:
                 result = (
                     f"跳过 (分享风控 {err_tag}，Cookie 缺少 {'/'.join(missing)}，"
-                    "建议从桌面浏览器固定抓取完整 Cookie 并配置匹配 BILI_UA)"
+                    "建议从桌面浏览器固定抓取完整 Cookie 或配置 BILI_ACCESS_KEY 改走 App 分享)"
                 )
             else:
                 result = (
                     f"跳过 (触发 B站账号/IP/设备画像级分享风控 {err_tag}，本次不重试，"
-                    "建议检查固定桌面 Cookie、匹配 BILI_UA、随机化定时与家宽 IP，不影响其他任务)"
+                    "建议配置 BILI_ACCESS_KEY 改走 App 分享，或检查随机化定时与家宽 IP，不影响其他任务)"
                 )
         else:
             result = f"失败 ({data.get('message') or code})"
@@ -1108,6 +1327,28 @@ def parse_max_retries():
     return BiliBiliCheckIn.DEFAULT_RETRIES
 
 
+def _parse_app_auth_list(raw):
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return [item for item in parsed if item]
+        except json.JSONDecodeError:
+            pass
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return [parsed]
+        except json.JSONDecodeError:
+            pass
+    parts = text.splitlines() if "\n" in text else text.split("&")
+    return [p.strip() for p in parts if p.strip()]
+
+
 def load_accounts():
     raw = (
         os.getenv("BILI_COOKIE")
@@ -1118,6 +1359,9 @@ def load_accounts():
         or ""
     ).strip()
     default_ua = (os.getenv("BILI_UA") or os.getenv("bili_ua") or "").strip()
+    default_app_auths = _parse_app_auth_list(
+        os.getenv("BILI_ACCESS_KEY") or os.getenv("bili_access_key") or os.getenv("BILIBILI_ACCESS_KEY") or ""
+    )
     default_proxy = (os.getenv("BILI_PROXY") or os.getenv("bili_proxy") or "").strip()
     default_tasks = (os.getenv("BILI_TASKS") or os.getenv("bili_tasks") or "").strip()
     default_coin_num = BiliBiliCheckIn._to_int(os.getenv("BILI_COIN_NUM"), 0)
@@ -1135,6 +1379,18 @@ def load_accounts():
             t_list.append("silver2coin")
         return t_list
 
+    def _attach_default_app_auth(items):
+        if not default_app_auths:
+            return items
+        for idx, acc in enumerate(items):
+            if acc.get("app_auth"):
+                continue
+            if len(items) == 1:
+                acc["app_auth"] = default_app_auths[0]
+            elif len(default_app_auths) > 1 and idx < len(default_app_auths):
+                acc["app_auth"] = default_app_auths[idx]
+        return items
+
     accounts = []
     if raw.startswith(("[", "{")):
         try:
@@ -1148,10 +1404,12 @@ def load_accounts():
                 if isinstance(item, dict):
                     cookie = str(item.get("cookie", "")).strip()
                     s2c = parse_bool(item.get("silver2coin"), default_s2c)
+                    item_app_auth = item.get("app_auth") or item.get("access_key") or ""
                     accounts.append(
                         {
                             "cookie": cookie,
                             "ua": str(item.get("ua") or item.get("user_agent") or "").strip() or default_ua,
+                            "app_auth": item_app_auth,
                             "proxy": str(item.get("proxy", "")).strip() or default_proxy,
                             "tasks": _apply_s2c(item.get("tasks") or default_tasks, s2c),
                             "coin_num": BiliBiliCheckIn._to_int(item.get("coin_num"), default_coin_num),
@@ -1168,6 +1426,7 @@ def load_accounts():
                             {
                                 "cookie": cookie,
                                 "ua": default_ua,
+                                "app_auth": "",
                                 "proxy": default_proxy,
                                 "tasks": _apply_s2c(default_tasks, default_s2c),
                                 "coin_num": default_coin_num,
@@ -1177,7 +1436,7 @@ def load_accounts():
                                 "up_ids": default_up_ids,
                             }
                         )
-            return [acc for acc in accounts if acc["cookie"]]
+            return _attach_default_app_auth([acc for acc in accounts if acc["cookie"]])
 
     parts = raw.splitlines() if "\n" in raw else raw.split("&")
     for part in parts:
@@ -1187,6 +1446,7 @@ def load_accounts():
                 {
                     "cookie": cookie,
                     "ua": default_ua,
+                    "app_auth": "",
                     "proxy": default_proxy,
                     "tasks": _apply_s2c(default_tasks, default_s2c),
                     "coin_num": default_coin_num,
@@ -1196,7 +1456,7 @@ def load_accounts():
                     "up_ids": default_up_ids,
                 }
             )
-    return accounts
+    return _attach_default_app_auth(accounts)
 
 
 def main():
@@ -1221,6 +1481,7 @@ def main():
                 select_like=acc["select_like"],
                 up_ids=acc["up_ids"],
                 ua=acc["ua"],
+                app_auth=acc.get("app_auth"),
                 proxy=acc["proxy"],
                 max_retries=max_retries,
             ).run()

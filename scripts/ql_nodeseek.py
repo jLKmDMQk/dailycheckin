@@ -8,7 +8,7 @@ cron: 0 5 0 * * *
 环境变量说明:
 1. NS_COOKIE (必填, 同时兼容 NODESEEK_COOKIE / NS_COOKIES)
    - 单账号: 从浏览器 Network 请求头复制完整 Cookie 字符串 (必须包含 HttpOnly 的 session)
-   - 推荐使用配套 Surge 模块 scripts/surge_ql_cookie.sgmodule 自动抓包写入青龙
+   - 推荐使用配套 Surge 模块 scripts/surge/surge_ql_cookie.sgmodule 自动抓包写入青龙
    - 多账号方式 A (换行或 & 分隔): 每行一个 cookie, 或在青龙面板添加多条同名 NS_COOKIE
    - 多账号方式 B (JSON 数组):
      [{"cookie": "session=...; smac=...", "random": true, "proxy": "http://127.0.0.1:7890", "name": "主号"}]

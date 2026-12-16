@@ -8,7 +8,7 @@ cron: 0 5 0 * * *
 
 环境变量说明:
 1. MISHOP_COOKIE (必填, 同时兼容 MISHOP_COOKIES、MI_SHOP_COOKIE)
-   - 推荐使用配套 Surge 模块 scripts/surge_ql_cookie.sgmodule 自动抓包写入青龙
+   - 推荐使用配套 Surge 模块 scripts/surge/surge_ql_cookie.sgmodule 自动抓包写入青龙
    - 格式 A (JSON 数组, Surge 模块默认格式):
      [{"cookie": "serviceToken=...; userId=...", "userId": "...", "ua": "...", "dId": "...", "dModel": "..."}]
    - 格式 B (纯 Cookie 字符串): 包含 serviceToken 的完整 Cookie (多账号用换行或 & 分隔)

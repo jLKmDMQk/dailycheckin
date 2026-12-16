@@ -9,7 +9,7 @@ cron: 0 5 0 * * *
 
 环境变量说明:
 1. ALIYUN_REFRESH_TOKEN (必填, 同时兼容 ALIYUNPAN_TOKEN、ALIYUNPAN_REFRESH_TOKEN、ALIYUN_TOKEN)
-   - 推荐使用配套 Surge 模块 scripts/surge_ql_cookie.sgmodule 自动抓包写入青龙
+   - 推荐使用配套 Surge 模块 scripts/surge/surge_ql_cookie.sgmodule 自动抓包写入青龙
    - 单账号: 填写 refresh_token 字符串
    - 多账号方式 A (换行或 & 分隔): 每行一个 refresh_token, 或在青龙面板添加多条同名 ALIYUN_REFRESH_TOKEN
    - 多账号方式 B (JSON 数组):

@@ -8,7 +8,7 @@ cron: 0 5 0 * * *
 环境变量说明:
 1. NAIXI_COOKIE (必填, 同时兼容 NAIXI_COOKIES)
    - 单账号: 登录 https://forum.naixi.net/ 后从浏览器 Network 请求头复制完整 Cookie (必须包含 *_auth)
-   - 推荐使用配套 Surge 模块 scripts/surge_ql_cookie.sgmodule 自动抓包写入青龙 (同时附带匹配 UA 与 cf_clearance)
+   - 推荐使用配套 Surge 模块 scripts/surge/surge_ql_cookie.sgmodule 自动抓包写入青龙 (同时附带匹配 UA 与 cf_clearance)
    - 多账号方式 A (换行或 & 分隔): 每行一个 cookie, 或在青龙面板添加多条同名 NAIXI_COOKIE
    - 多账号方式 B (JSON 数组):
      [{"cookie": "xxx_auth=...; cf_clearance=...", "ua": "Mozilla/5.0 ...", "proxy": "http://127.0.0.1:7890", "name": "主号"}]

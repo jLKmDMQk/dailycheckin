@@ -9,7 +9,7 @@ cron: 0 5 0 * * *
 
 环境变量说明:
 1. QQMUSIC_COOKIE (必填, 同时兼容 QQMUSIC_COOKIES、QQ_MUSIC_COOKIE)
-   - 推荐使用配套 Surge 模块 scripts/surge_ql_cookie.sgmodule 自动抓包写入青龙
+   - 推荐使用配套 Surge 模块 scripts/surge/surge_ql_cookie.sgmodule 自动抓包写入青龙
    - 格式 A (JSON 数组, Surge 模块默认格式):
      [{"uin": "123456", "authst": "Q_H_L_...", "refresh_key": "...", "login_type": "1", "coin_act_id": "", "coin_scene_id": ""}]
    - 格式 B (纯 Cookie 字符串): 包含 uin 与 qm_keyst (建议含 refresh_key、tmeLoginType)

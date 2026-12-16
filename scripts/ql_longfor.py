@@ -13,7 +13,7 @@ cron: 0 5 0 * * *
 
 环境变量说明:
 1. LONGFOR_COOKIE (必填, 同时兼容 LONGFOR_AUTH / LHTJ_COOKIE / LONGFOR_COOKIES)
-   - 推荐使用配套 Surge 抓包模块 scripts/surge_ql_cookie.sgmodule:
+   - 推荐使用配套 Surge 抓包模块 scripts/surge/surge_ql_cookie.sgmodule:
      打开微信小程序「龙湖天街」→「会员 / 日日签」(进入页面或点一次签到即可抓包并自动写入青龙):
      [{"usertoken": "...", "channel": "C2", "bu_code": "C20400", "dxrisk_token": "...", ...}]
    - 向下兼容旧版双通道 JSON (自动读取 mini 字段) 以及纯 token 字符串

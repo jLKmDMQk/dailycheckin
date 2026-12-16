@@ -534,11 +534,23 @@
         } catch (_) {
           q = {};
         }
-        const accessKey = String(q.access_key || "").trim();
+        let accessKey = String(q.access_key || "").trim();
+        let src = "query";
+        if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey)) {
+          const authHeader = pickHeader("authorization");
+          const m = authHeader.match(/^(?:identify_v1|bearer)\s+([0-9a-fA-F]{16,64})$/i);
+          if (m) {
+            accessKey = m[1].trim();
+            src = "header";
+          }
+        }
         if (!/^[0-9a-fA-F]{16,64}$/.test(accessKey)) return null;
         const appkey = String(q.appkey || "").trim();
-        const mobiApp = String(q.mobi_app || "").trim();
-        const platform = String(q.platform || "").trim();
+        const hdrAppKey = pickHeader("app-key").toLowerCase();
+        const mobiApp = String(q.mobi_app || "").trim() || (hdrAppKey === "iphone" || hdrAppKey === "android" ? hdrAppKey : "");
+        const platform =
+          String(q.platform || "").trim() ||
+          (mobiApp === "iphone" ? "ios" : mobiApp === "android" ? "android" : "");
         const build = String(q.build || "").trim();
         const buvid = pickHeader("buvid") || String(q.buvid || "").trim() || getCookieCI(cMap, "buvid3");
         const ua = pickHeader("user-agent");
@@ -554,13 +566,14 @@
           coreKey: accessKey,
           richness:
             2 +
+            (src === "query" ? 1 : 0) +
             (appkey ? 1 : 0) +
             (mobiApp ? 1 : 0) +
             (platform ? 1 : 0) +
             (build ? 1 : 0) +
             (buvid ? 1 : 0) +
             (ua ? 1 : 0),
-          status: `access_key: ✅ | appkey: ${appkey ? "✅" : "默认"} | buvid: ${buvid ? "✅" : "⚠️"} | UA: ${ua ? "✅" : "默认"}`,
+          status: `access_key(${src}): ✅ | appkey: ${appkey ? "✅" : "默认"} | buvid: ${buvid ? "✅" : "⚠️"} | UA: ${ua ? "✅" : "默认"}`,
         };
       },
     },

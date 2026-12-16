@@ -12,7 +12,7 @@
 | [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日登录领积分（Discuz `daylogin`） | `0 5 0 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `0 5 0 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `0 5 0 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `0 5 0 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_bilibili.py`](./ql_bilibili.py) | 哔哩哔哩每日签到 | `0 5 0 * * *` | `BILI_COOKIE`（必填，兼容 `BILIBILI_COOKIE`）、`BILI_UA` / `BILI_TASKS` / `BILI_COIN_NUM` / `BILI_COIN_KEEP` / `BILI_UP_IDS` / `BILI_SILVER2COIN` / `BILI_PROXY` / `BILI_RETRY` / `BILI_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_wps.py`](./ql_wps.py) | WPS 每日签到 | `0 5 0 * * *` | `WPS_COOKIE`（必填，兼容 `WPS_TASK_CK`）、`WPS_TASKS` / `WPS_PROXY` / `WPS_RETRY` / `WPS_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_longfor.py`](./ql_longfor.py) | 龙湖小程序每日签到（C2 通道 + Token 自动续期） | `0 5 0 * * *` | `LONGFOR_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`LONGFOR_AUTO_REFRESH` / `LONGFOR_STATE_FILE` / `LONGFOR_MINI_SIGN_ACTIVITY_NO` / `LONGFOR_PROXY` / `LONGFOR_RETRY` / `LONGFOR_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_macked.py`](./ql_macked.py) | MacKed 每日签到 | `0 5 0 * * *` | `MACKED_COOKIE`（必填，配套 [Surge 模块](./surge_ql_cookie.sgmodule)）、`MACKED_UA` / `MACKED_PROXY` / `MACKED_RETRY` / `MACKED_NOTIFY_TITLE`（可选） | `requests` |
@@ -195,14 +195,16 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 ### `ql_bilibili.py`
 
 - **`BILI_COOKIE`**（必填，同时兼容 `BILIBILI_COOKIE`、`BILI_COOKIES`）：
-  - 单账号：登录 [www.bilibili.com](https://www.bilibili.com/) 后，从浏览器开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（必须包含 `SESSDATA` 与 `bili_jct`，建议包含 `buvid3`、`buvid4`、`b_nut`）；
-  - 多账号：添加多条同名 `BILI_COOKIE`、换行分隔，或填写 JSON 数组（兼容 `dailycheckin` 字段）：
+  - 单账号：优先从桌面浏览器登录 [www.bilibili.com](https://www.bilibili.com/) 并打开任意视频页后，从开发者工具 **Network → 请求头 `cookie`** 复制完整字符串（必须包含 `SESSDATA` 与 `bili_jct`，强烈建议固定保留 `_uuid`、`buvid3`、`buvid4`、`b_nut`、`bili_ticket`、`b_lsid`）；
+  - 脚本会自动通过官方接口补全缺失的 `buvid4`（`/x/frontend/finger/spi`）、`b_nut`（首页 `Set-Cookie`）、`bili_ticket`（`GenWebTicket`，剩余有效期 `< 1800s` 自动续期）与 `b_lsid`，且绝不覆盖已固定的设备标识；
+  - 多账号：添加多条同名 `BILI_COOKIE`、换行分隔，或填写 JSON 数组（兼容 `dailycheckin` 字段，支持单账号 `ua`）：
     ```json
-    [{"cookie": "SESSDATA=...; bili_jct=...", "coin_num": 5, "silver2coin": false, "proxy": "http://127.0.0.1:7890"}]
+    [{"cookie": "SESSDATA=...; bili_jct=...", "ua": "Mozilla/5.0 ...", "coin_num": 5, "silver2coin": false, "proxy": "http://127.0.0.1:7890"}]
     ```
+- **`BILI_UA`**（可选）：自定义 `User-Agent`（JSON 单账号 `ua` 字段优先，建议与抓包浏览器保持一致；配合 Surge 模块抓包会自动同步匹配 `BILI_UA`，且仅在 Chromium/Chrome UA 下附带匹配的 `Sec-Ch-Ua*` 请求头）。
 - **`BILI_TASKS`**（可选）：按需开启任务（逗号分隔），默认 `watch,share,coin,manga,vip`（可追加 `silver2coin`）：
   - `watch`：观看热门视频心跳（+5 经验）
-  - `share`：分享视频（+5 经验）
+  - `share`：分享视频（+5 经验；执行前自动访问视频详情页并随机延迟 `2.0~4.5s`，若触发 `-403` 风控则直接跳过且不重试、不轮换 `buvid3`）
   - `coin`：每日投币（配合 `BILI_COIN_NUM`，默认 `0` 避免误扣硬币）
   - `manga`：哔哩哔哩漫画签到
   - `vip`：大会员每日 +10 经验、月度权益自动领取（B币券/会员购券/漫画福利）与大积分签到（非大会员自动跳过）
@@ -213,6 +215,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`BILI_SELECT_LIKE`**（可选）：投币时同时点赞，默认 `false`。
 - **`BILI_UP_IDS`**（可选）：优先投币的 UP 主 UID（逗号分隔，自动 WBI 签名获取投稿）。
 - **`BILI_PROXY`** / **`BILI_RETRY`** / **`BILI_NOTIFY_TITLE`**（可选）：代理、重试次数（默认 `3`）、通知标题（默认 `哔哩哔哩每日签到`）。
+- **避免分享 `-403` 建议**：固定长期使用的桌面浏览器完整 Cookie（含 `_uuid` 等设备 Cookie，不要频繁轮换 `buvid3`）并配置一致的 `BILI_UA`；避开整点固定 `00:05:00` 定时爆发（建议在青龙配置随机延迟或错峰时间），尽量使用稳定家宽 IP。
 
 ### `ql_wps.py`
 
@@ -357,7 +360,7 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 恩山无线论坛 | `ENSHAN_COOKIE` | Safari 登录打开 `https://www.right.com.cn/forum/` |
 | 途虎养车 | `TUHU_TOKEN` | 打开途虎养车 App 或微信小程序进「我的/积分中心」（App/小程序通用） |
 | NGA | `NGA_COOKIE` | 打开 NGA 玩家社区 App 点「任务」，或 Safari 登录 `https://bbs.nga.cn/` |
-| 哔哩哔哩 | `BILI_COOKIE` | 优先 Safari 登录刷新 `https://www.bilibili.com/`（一次采齐 `buvid3`/`buvid4`/`b_nut` 降低分享 `-403` 风险），也支持 B 站 App「我的 → 大会员」内嵌页 |
+| 哔哩哔哩 | `BILI_COOKIE` + `BILI_UA` | 优先桌面浏览器登录访问 `https://www.bilibili.com/` 并点开任意视频页 `/video/BV...`（完整捕获 `_uuid`/`buvid3`/`buvid4`/`b_nut`/`bili_ticket`/`b_lsid` 并自动同步匹配 `BILI_UA`），也支持 Safari / B 站 App「我的 → 大会员」内嵌页 |
 | WPS | `WPS_COOKIE` | Safari 登录打开 `https://account.wps.cn/` 或 `https://vip.wps.cn/`（或 WPS 会员中心/小程序） |
 | 龙湖小程序 | `LONGFOR_COOKIE` | 微信小程序「龙湖天街」→「会员 / 日日签」（进入日历页或点一次签到即可抓 `C2` 凭据） |
 | MacKed | `MACKED_COOKIE` | Safari 登录打开 `https://macked.app/` 刷新首页或点一次签到（自动同步 Cookie + 匹配 UA） |

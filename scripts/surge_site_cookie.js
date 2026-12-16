@@ -7,7 +7,7 @@
  *   - smzdm    -> SMZDM_COOKIE  (什么值得买)
  *   - enshan   -> ENSHAN_COOKIE (恩山无线论坛)
  *   - nga      -> NGA_COOKIE    (NGA 玩家社区，支持 Cookie 与 App POST 表单双提取)
- *   - bilibili -> BILI_COOKIE   (哔哩哔哩)
+ *   - bilibili -> BILI_COOKIE   (哔哩哔哩，同时自动同步匹配 BILI_UA)
  *   - wps      -> WPS_COOKIE    (WPS)
  *   - macked   -> MACKED_COOKIE (MacKed)
  *   - nodeseek -> NS_COOKIE     (NodeSeek)
@@ -484,19 +484,41 @@
         const jct = getCookieCI(safeMap, "bili_jct");
         if (!sessdata || !jct) return null;
         const hasUid = Boolean(getCookieCI(safeMap, "DedeUserID"));
+        const hasUidMd5 = Boolean(getCookieCI(safeMap, "DedeUserID__ckMd5"));
         const hasBuvid3 = Boolean(getCookieCI(safeMap, "buvid3"));
         const hasBuvid4 = Boolean(getCookieCI(safeMap, "buvid4"));
         const hasBnut = Boolean(getCookieCI(safeMap, "b_nut"));
+        const hasUuid = Boolean(getCookieCI(safeMap, "_uuid"));
+        const hasTicket = Boolean(getCookieCI(safeMap, "bili_ticket"));
+        const hasBlsid = Boolean(getCookieCI(safeMap, "b_lsid"));
+        const hasBuvidFp = Boolean(getCookieCI(safeMap, "buvid_fp"));
+        const ua = pickHeader("user-agent");
         const devFlags = [
           hasBuvid3 ? "3✅" : "3⚠️",
           hasBuvid4 ? "4✅" : "4⚠️",
           hasBnut ? "nut✅" : "nut⚠️",
+          hasUuid ? "uuid✅" : "uuid⚠️",
+          hasTicket ? "ticket✅" : "ticket⚠️",
         ].join("/");
         return {
           value: safeCookie,
           coreKey: `${sessdata}:${jct}`,
-          richness: 2 + (hasUid ? 1 : 0) + (hasBuvid3 ? 1 : 0) + (hasBuvid4 ? 1 : 0) + (hasBnut ? 1 : 0),
-          status: `SESSDATA: ✅ | bili_jct: ✅ | buvid(${devFlags})`,
+          richness:
+            2 +
+            (hasUid ? 1 : 0) +
+            (hasUidMd5 ? 1 : 0) +
+            (hasBuvid3 ? 1 : 0) +
+            (hasBuvid4 ? 1 : 0) +
+            (hasBnut ? 1 : 0) +
+            (hasUuid ? 1 : 0) +
+            (hasTicket ? 1 : 0) +
+            (hasBlsid ? 1 : 0) +
+            (hasBuvidFp ? 1 : 0) +
+            (ua ? 1 : 0),
+          extraEnvs: ua
+            ? [{ envName: "BILI_UA", value: ua, remarks: "哔哩哔哩自动抓取UA" }]
+            : [],
+          status: `SESSDATA: ✅ | bili_jct: ✅ | ${devFlags}${ua ? " | UA✅" : ""}`,
         };
       },
     },
@@ -924,11 +946,17 @@
   const prev = parseJsonSafe($persistentStore.read(storeKey)) || {};
   const now = Date.now();
   const withinWindow = now - (prev.ts || 0) < DEDUP_WINDOW_MS;
-  if (
-    withinWindow &&
-    prev.coreKey === extracted.coreKey &&
-    (prev.richness || 0) >= extracted.richness
-  ) {
+  const extraKey = Array.isArray(extracted.extraEnvs)
+    ? extracted.extraEnvs
+        .filter((e) => e && e.envName && e.value)
+        .map((e) => `${e.envName}=${e.value}`)
+        .join("\n")
+    : "";
+  const prevRichness = prev.richness || 0;
+  const sameOrPoorer =
+    prevRichness > extracted.richness ||
+    (prevRichness === extracted.richness && (prev.extraKey || "") === extraKey);
+  if (withinWindow && prev.coreKey === extracted.coreKey && sameOrPoorer) {
     $done({});
     return;
   }
@@ -937,6 +965,7 @@
     JSON.stringify({
       coreKey: extracted.coreKey,
       richness: extracted.richness,
+      extraKey,
       ts: now,
     }),
     storeKey
@@ -947,6 +976,14 @@
 
   console.log(`========== ${siteCfg.title} 青龙 ${targetEnvName} ==========`);
   console.log(qlEnvValue);
+  if (Array.isArray(extracted.extraEnvs) && extracted.extraEnvs.length > 0) {
+    for (const extra of extracted.extraEnvs) {
+      if (extra && extra.envName && extra.value) {
+        console.log(`---------- ${extra.envName} ----------`);
+        console.log(extra.value);
+      }
+    }
+  }
   console.log("================================================");
 
   (async () => {
@@ -959,6 +996,35 @@
         extracted.remarks || ""
       );
       if (syncRes.synced) {
+        if (
+          (!args.env_name || args.env_name === siteCfg.envName) &&
+          Array.isArray(extracted.extraEnvs) &&
+          extracted.extraEnvs.length > 0
+        ) {
+          const syncedExtras = [];
+          for (const extra of extracted.extraEnvs) {
+            if (!extra || !extra.envName || !extra.value) continue;
+            try {
+              const extraCfg = Object.assign({}, args, {
+                env_name: extra.envName,
+                remarks: "",
+              });
+              const extraRes = await syncToQinglong(
+                extraCfg,
+                extra.envName,
+                extra.remarks || `${siteCfg.remarks} (${extra.envName})`,
+                extra.value,
+                ""
+              );
+              if (extraRes.synced) syncedExtras.push(extra.envName);
+            } catch (_) {
+              // 附加变量同步失败不影响主变量结果
+            }
+          }
+          if (syncedExtras.length > 0) {
+            syncRes.msg = `${syncRes.msg} + ${syncedExtras.join(", ")}`;
+          }
+        }
         const remarkTag = extracted.remarks ? ` (${extracted.remarks})` : "";
         $notification.post(
           `${siteCfg.title}抓包并写入青龙成功${remarkTag}`,

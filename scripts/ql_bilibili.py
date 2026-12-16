@@ -11,7 +11,7 @@ cron: 0 5 0 * * *
      (必须包含 SESSDATA 与 bili_jct, 建议包含 DedeUserID、buvid3、buvid4 与 b_nut)
    - 多账号方式 A (换行或 & 分隔): 每行一个 cookie, 或在青龙面板添加多条同名 BILI_COOKIE
    - 多账号方式 B (JSON 数组, 兼容 dailycheckin 配置):
-     [{"cookie": "SESSDATA=...; bili_jct=...", "coin_num": 5, "silver2coin": false, "proxy": "http://127.0.0.1:7890"}]
+     [{"cookie": "SESSDATA=...; bili_jct=...", "ua": "Mozilla/5.0 ...", "coin_num": 5, "silver2coin": false, "proxy": "http://127.0.0.1:7890"}]
 2. BILI_TASKS (可选)
    - 逗号分隔启用任务, 默认 watch,share,coin,manga,vip (可追加 silver2coin)
    - watch: 观看视频心跳 (+5 经验)
@@ -32,11 +32,14 @@ cron: 0 5 0 * * *
    - 优先投币的 UP 主 UID 列表 (逗号分隔, 自动使用 WBI 签名拉取其投稿)
 8. BILI_SILVER2COIN (可选)
    - 设为 true 开启银瓜子换硬币
-9. BILI_PROXY / BILI_RETRY / BILI_NOTIFY_TITLE (可选)
+9. BILI_UA (可选)
+   - 自定义 User-Agent (JSON 单账号 ua 字段优先, 建议与抓包浏览器保持一致)
+10. BILI_PROXY / BILI_RETRY / BILI_NOTIFY_TITLE (可选)
    - 代理地址 / 网络重试次数 (默认 3) / 通知标题 (默认「哔哩哔哩每日签到」)
 """
 
 import hashlib
+import hmac
 import importlib
 import importlib.util
 import json
@@ -178,14 +181,19 @@ def send_notification(title, content):
 
 
 class BiliBiliCheckIn:
+    HOME_URL = "https://www.bilibili.com/"
     NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
     SPI_URL = "https://api.bilibili.com/x/frontend/finger/spi"
+    BILI_TICKET_URL = "https://api.bilibili.com/bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket"
+    BILI_TICKET_HMAC_KEY = "XgwSnGZ1p"
+    BILI_TICKET_REFRESH_MARGIN = 1800
     REWARD_URL = "https://api.bilibili.com/x/member/web/exp/reward"
     COIN_TODAY_EXP_URL = "https://api.bilibili.com/x/web-interface/coin/today/exp"
     EXP_LOG_URL = "https://api.bilibili.com/x/member/web/exp/log?jsonp=jsonp"
     POPULAR_URL = "https://api.bilibili.com/x/web-interface/popular?ps=20&pn=1"
     RANKING_URL = "https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all"
     SPACE_WBI_ARC_URL = "https://api.bilibili.com/x/space/wbi/arc/search"
+    VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
     HEARTBEAT_URL = "https://api.bilibili.com/x/click-interface/web/heartbeat"
     SHARE_ADD_URL = "https://api.bilibili.com/x/web-interface/share/add"
     COIN_ADD_URL = "https://api.bilibili.com/x/web-interface/coin/add"
@@ -298,35 +306,127 @@ class BiliBiliCheckIn:
         save_coins_lv6=True,
         select_like=False,
         up_ids=None,
+        ua="",
         proxy="",
         max_retries=DEFAULT_RETRIES,
     ):
         self.cookie_dict = self.parse_cookie(cookie)
-        self.bili_jct = self.cookie_dict.get("bili_jct", "")
+        self.session = requests.Session()
+        for key, value in self.cookie_dict.items():
+            self.session.cookies.set(key, value, domain=".bilibili.com", path="/")
+
+        self.sessdata = self._get_cookie("SESSDATA")
+        self.bili_jct = self._get_cookie("bili_jct")
+        self.dede_user_id = self._get_cookie("DedeUserID")
         self.tasks = self._normalize_tasks(tasks)
         self.coin_num = max(0, min(5, self._to_int(coin_num, 0)))
         self.coin_keep = max(0, self._to_int(coin_keep, 0))
         self.save_coins_lv6 = bool(save_coins_lv6)
         self.select_like = bool(select_like)
         self.up_ids = self._normalize_up_ids(up_ids)
+        self.ua = str(ua or "").strip() or self.USER_AGENT
         self.proxy = proxy
         self.max_retries = max(0, int(max_retries))
         self._wbi_keys = ("", "")
+        self._watched_seconds = {}
 
-        self.session = requests.Session()
-        self.session.headers.update(
-            {
-                "User-Agent": self.USER_AGENT,
-                "Referer": "https://www.bilibili.com/",
-                "Origin": "https://www.bilibili.com",
-                "Accept": "application/json, text/plain, */*",
-                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-            }
-        )
-        for key, value in self.cookie_dict.items():
-            self.session.cookies.set(key, value, domain=".bilibili.com")
+        base_headers = {
+            "User-Agent": self.ua,
+            "Referer": "https://www.bilibili.com/",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Sec-Fetch-Dest": "empty",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Site": "same-site",
+        }
+        base_headers.update(self._build_sec_ch_ua_headers(self.ua))
+        self.session.headers.update(base_headers)
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
+
+    @staticmethod
+    def _build_sec_ch_ua_headers(ua):
+        if not ua or "CriOS/" in ua:
+            return {}
+        chrome_match = re.search(r"(?:Chrome|Chromium)/(\d+)\.", ua)
+        if not chrome_match:
+            return {}
+        chrome_major = chrome_match.group(1)
+        edge_match = re.search(r"Edg/(\d+)\.", ua)
+        if edge_match:
+            edge_major = edge_match.group(1)
+            sec_ch_ua = f'"Chromium";v="{chrome_major}", "Microsoft Edge";v="{edge_major}", "Not?A_Brand";v="99"'
+        else:
+            sec_ch_ua = f'"Google Chrome";v="{chrome_major}", "Chromium";v="{chrome_major}", "Not?A_Brand";v="24"'
+        is_mobile = "Mobile" in ua or "Android" in ua
+        if "Windows" in ua:
+            platform = "Windows"
+        elif "Macintosh" in ua or "Mac OS X" in ua:
+            platform = "macOS"
+        elif "Android" in ua:
+            platform = "Android"
+        elif "CrOS" in ua:
+            platform = "Chrome OS"
+        elif "Linux" in ua:
+            platform = "Linux"
+        else:
+            platform = "Unknown"
+        return {
+            "Sec-Ch-Ua": sec_ch_ua,
+            "Sec-Ch-Ua-Mobile": "?1" if is_mobile else "?0",
+            "Sec-Ch-Ua-Platform": f'"{platform}"',
+        }
+
+    @staticmethod
+    def _get_jar_cookie(jar, name):
+        if jar is None:
+            return ""
+        lower = name.lower()
+        if isinstance(jar, dict):
+            exact = jar.get(name)
+            if exact:
+                return str(exact)
+            for key, value in jar.items():
+                if str(key).lower() == lower and value:
+                    return str(value)
+            return ""
+        ci_match = ""
+        for cookie in jar:
+            if not cookie.value:
+                continue
+            if cookie.name == name:
+                return str(cookie.value)
+            if not ci_match and cookie.name.lower() == lower:
+                ci_match = str(cookie.value)
+        return ci_match
+
+    def _get_cookie(self, name):
+        exact = self.cookie_dict.get(name)
+        if exact:
+            return str(exact)
+        lower = name.lower()
+        for key, value in self.cookie_dict.items():
+            if key.lower() == lower and value:
+                return str(value)
+        if hasattr(self, "session"):
+            return self._get_jar_cookie(self.session.cookies, name)
+        return ""
+
+    def _set_cookie(self, name, value, *, overwrite=True):
+        val = str(value or "").strip()
+        if not val:
+            return
+        if not overwrite and self._get_cookie(name):
+            return
+        lower = name.lower()
+        for cookie in list(self.session.cookies):
+            if cookie.name.lower() == lower:
+                self.session.cookies.clear(cookie.domain, cookie.path, cookie.name)
+        self.session.cookies.set(name, val, domain=".bilibili.com", path="/")
+        existing_key = next((k for k in self.cookie_dict if k.lower() == lower), None)
+        if existing_key and existing_key != name:
+            del self.cookie_dict[existing_key]
+        self.cookie_dict[name] = val
 
     @staticmethod
     def parse_cookie(cookie_str):
@@ -445,16 +545,90 @@ class BiliBiliCheckIn:
         return None, self._format_error(last_exc, self.max_retries)
 
     def _ensure_buvid(self):
-        if self.session.cookies.get("buvid3"):
+        has_buvid3 = bool(self._get_cookie("buvid3"))
+        has_buvid4 = bool(self._get_cookie("buvid4"))
+        if not has_buvid3 or not has_buvid4:
+            data, err = self._request_json("GET", self.SPI_URL)
+            if not err and data and data.get("code") == 0:
+                spi = data.get("data") or {}
+                if not has_buvid3 and spi.get("b_3"):
+                    self._set_cookie("buvid3", str(spi["b_3"]), overwrite=False)
+                if not has_buvid4 and spi.get("b_4"):
+                    self._set_cookie("buvid4", str(spi["b_4"]), overwrite=False)
+
+        if not self._get_cookie("b_nut") or not self._get_cookie("buvid3"):
+            pinned = {k: self._get_cookie(k) for k in ("buvid3", "buvid4", "b_nut") if self._get_cookie(k)}
+            try:
+                resp = self.session.get(
+                    self.HOME_URL,
+                    headers={
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Referer": None,
+                        "Sec-Fetch-Dest": "document",
+                        "Sec-Fetch-Mode": "navigate",
+                        "Sec-Fetch-Site": "none",
+                    },
+                    timeout=self.TIMEOUT,
+                    verify=resolve_tls_verify("BILI_INSECURE_TLS"),
+                    allow_redirects=False,
+                )
+            except requests.RequestException:
+                resp = None
+            for key in ("buvid3", "buvid4", "b_nut"):
+                if key in pinned:
+                    self._set_cookie(key, pinned[key], overwrite=True)
+                elif resp is not None:
+                    val = self._get_jar_cookie(resp.cookies, key) or self._get_jar_cookie(self.session.cookies, key)
+                    if val:
+                        self._set_cookie(key, str(val), overwrite=True)
+
+    def _ensure_b_lsid(self):
+        if self._get_cookie("b_lsid"):
             return
-        data, err = self._request_json("GET", self.SPI_URL)
+        prefix = "".join(random.choices("0123456789ABCDEF", k=8))
+        ts_hex = f"{int(time.time() * 1000):X}"
+        self._set_cookie("b_lsid", f"{prefix}_{ts_hex}", overwrite=False)
+
+    @classmethod
+    def _sign_bili_ticket(cls, ts):
+        return hmac.new(
+            cls.BILI_TICKET_HMAC_KEY.encode("utf-8"),
+            f"ts{ts}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+
+    def _ensure_bili_ticket(self):
+        ticket = self._get_cookie("bili_ticket")
+        expires_raw = self._get_cookie("bili_ticket_expires")
+        if ticket:
+            if not expires_raw:
+                return
+            expires_ts = self._to_int(expires_raw, 0)
+            if expires_ts - int(time.time()) >= self.BILI_TICKET_REFRESH_MARGIN:
+                return
+
+        ts = int(time.time())
+        params = {
+            "key_id": "ec02",
+            "hexsign": self._sign_bili_ticket(ts),
+            "context[ts]": str(ts),
+            "csrf": self.bili_jct,
+        }
+        headers = {
+            "Referer": "https://www.bilibili.com/",
+            "Origin": "https://www.bilibili.com",
+        }
+        data, err = self._request_json("POST", self.BILI_TICKET_URL, params=params, headers=headers)
         if err or not data or data.get("code") != 0:
             return
-        spi = data.get("data") or {}
-        if spi.get("b_3"):
-            self.session.cookies.set("buvid3", str(spi["b_3"]), domain=".bilibili.com")
-        if spi.get("b_4"):
-            self.session.cookies.set("buvid4", str(spi["b_4"]), domain=".bilibili.com")
+        ticket_data = data.get("data") or {}
+        new_ticket = str(ticket_data.get("ticket") or "").strip()
+        if not new_ticket:
+            return
+        created_at = self._to_int(ticket_data.get("created_at"), ts)
+        ttl = self._to_int(ticket_data.get("ttl"), 259200)
+        self._set_cookie("bili_ticket", new_ticket, overwrite=True)
+        self._set_cookie("bili_ticket_expires", str(created_at + ttl), overwrite=True)
 
     @classmethod
     def _extract_wbi_key(cls, url):
@@ -607,11 +781,15 @@ class BiliBiliCheckIn:
             "dt": "2",
             "play_type": "1",
         }
-        headers = {"Referer": f"https://www.bilibili.com/video/{video.get('bvid', '')}/"}
+        headers = {
+            "Referer": f"https://www.bilibili.com/video/{video.get('bvid', '')}/",
+            "Origin": "https://www.bilibili.com",
+        }
         data, err = self._request_json("POST", self.HEARTBEAT_URL, data=payload, headers=headers)
         if err:
             return f"失败 ({err})"
         if data.get("code") == 0:
+            self._watched_seconds[video["aid"]] = played
             return f"观看《{video['title'][:24]}》成功 ({played}s)"
         return f"失败 ({data.get('message') or data.get('code')})"
 
@@ -620,16 +798,30 @@ class BiliBiliCheckIn:
             return "今日已完成"
         if not video:
             return "失败 (未获取到候选视频)"
+        video_referer = f"https://www.bilibili.com/video/{video.get('bvid', '')}/"
+        try:
+            self._request_json(
+                "GET",
+                self.VIEW_URL,
+                params={"aid": str(video["aid"])},
+                headers={"Referer": video_referer},
+            )
+        except Exception:
+            pass
+        time.sleep(random.uniform(2.0, 4.5))
+
+        watched_sec = self._watched_seconds.get(video["aid"])
+        ramval = watched_sec if watched_sec else random.randint(5, 25)
         payload = {
             "aid": str(video["aid"]),
             "csrf": self.bili_jct,
             "eab_x": "1",
-            "ramval": str(random.randint(3, 19)),
+            "ramval": str(ramval),
             "source": "web_normal",
             "ga": "1",
         }
         headers = {
-            "Referer": f"https://www.bilibili.com/video/{video.get('bvid', '')}/",
+            "Referer": video_referer,
             "Origin": "https://www.bilibili.com",
         }
         data, err = self._request_json("POST", self.SHARE_ADD_URL, data=payload, headers=headers)
@@ -639,11 +831,23 @@ class BiliBiliCheckIn:
         if code == 0:
             result = f"分享《{video['title'][:24]}》成功"
         elif code == -403:
-            missing = [k for k in ("buvid3", "buvid4", "b_nut") if not self.cookie_dict.get(k)]
+            msg = str(data.get("message") or "").strip()
+            err_tag = f"-403: {msg}" if msg else "-403"
+            missing = [
+                k
+                for k in ("_uuid", "buvid3", "buvid4", "b_nut", "bili_ticket", "b_lsid")
+                if not self._get_cookie(k)
+            ]
             if missing:
-                result = f"跳过 (分享风控 -403，Cookie 缺少 {'/'.join(missing)}，建议更新 Surge 模块后从浏览器重抓)"
+                result = (
+                    f"跳过 (分享风控 {err_tag}，Cookie 缺少 {'/'.join(missing)}，"
+                    "建议从桌面浏览器固定抓取完整 Cookie 并配置匹配 BILI_UA)"
+                )
             else:
-                result = "跳过 (触发 B站账号/IP 级分享风控 -403，不影响其他任务)"
+                result = (
+                    f"跳过 (触发 B站账号/IP/设备画像级分享风控 {err_tag}，本次不重试，"
+                    "建议检查固定桌面 Cookie、匹配 BILI_UA、随机化定时与家宽 IP，不影响其他任务)"
+                )
         else:
             result = f"失败 ({data.get('message') or code})"
         return result
@@ -686,7 +890,10 @@ class BiliBiliCheckIn:
                 "csrf": self.bili_jct,
                 "source": "web_normal",
             }
-            headers = {"Referer": f"https://www.bilibili.com/video/{video.get('bvid', '')}/"}
+            headers = {
+                "Referer": f"https://www.bilibili.com/video/{video.get('bvid', '')}/",
+                "Origin": "https://www.bilibili.com",
+            }
             data, err = self._request_json("POST", self.COIN_ADD_URL, data=payload, headers=headers)
             if err:
                 abort_reason = err
@@ -709,7 +916,14 @@ class BiliBiliCheckIn:
         return f"{summary} ({abort_reason})" if abort_reason else summary
 
     def do_manga_sign(self):
-        data, err = self._request_json("POST", self.MANGA_CLOCKIN_URL, data={"platform": "android"})
+        manga_headers = {
+            "Referer": "https://manga.bilibili.com/",
+            "Origin": "https://manga.bilibili.com",
+            "Sec-Fetch-Site": "same-origin",
+        }
+        data, err = self._request_json(
+            "POST", self.MANGA_CLOCKIN_URL, data={"platform": "android"}, headers=manga_headers
+        )
         if err:
             return f"失败 ({err})"
         msg = str(data.get("msg") or "")
@@ -720,7 +934,7 @@ class BiliBiliCheckIn:
         else:
             return f"失败 ({msg or data.get('code')})"
 
-        info_data, info_err = self._request_json("POST", self.MANGA_INFO_URL, data={})
+        info_data, info_err = self._request_json("POST", self.MANGA_INFO_URL, data={}, headers=manga_headers)
         if not info_err and info_data and info_data.get("code") == 0:
             days = (info_data.get("data") or {}).get("day_count")
             if days is not None:
@@ -732,7 +946,10 @@ class BiliBiliCheckIn:
             return "非有效大会员，跳过"
 
         notes = []
-        exp_data, exp_err = self._request_json("POST", self.VIP_EXP_ADD_URL, data={"csrf": self.bili_jct})
+        main_origin = {"Origin": "https://www.bilibili.com"}
+        exp_data, exp_err = self._request_json(
+            "POST", self.VIP_EXP_ADD_URL, data={"csrf": self.bili_jct}, headers=main_origin
+        )
         if exp_err:
             notes.append(f"每日经验: {exp_err}")
         elif exp_data.get("code") == 0:
@@ -754,6 +971,7 @@ class BiliBiliCheckIn:
                         "POST",
                         self.VIP_PRIVILEGE_RECEIVE_URL,
                         data={"type": str(ptype), "csrf": self.bili_jct},
+                        headers=main_origin,
                     )
                     if not r_err and r_data and r_data.get("code") == 0:
                         claimed.append(dict(self.PRIVILEGE_TYPE_PAIRS).get(ptype, f"权益#{ptype}"))
@@ -761,7 +979,14 @@ class BiliBiliCheckIn:
             if claimed:
                 notes.append(f"领取权益: {'、'.join(claimed)}")
 
-        manga_vip, manga_err = self._request_json("POST", self.MANGA_VIP_REWARD_URL, json={"reason_id": 1})
+        manga_headers = {
+            "Referer": "https://manga.bilibili.com/",
+            "Origin": "https://manga.bilibili.com",
+            "Sec-Fetch-Site": "same-origin",
+        }
+        manga_vip, manga_err = self._request_json(
+            "POST", self.MANGA_VIP_REWARD_URL, json={"reason_id": 1}, headers=manga_headers
+        )
         if not manga_err and manga_vip and manga_vip.get("code") == 0:
             amount = (manga_vip.get("data") or {}).get("amount")
             notes.append(f"漫画月福利 +{amount}" if amount else "漫画月福利已领")
@@ -770,7 +995,10 @@ class BiliBiliCheckIn:
             "POST",
             self.VIP_POINT_SIGN_URL,
             data={"csrf": self.bili_jct},
-            headers={"Referer": "https://big.bilibili.com/mobile/bigPoint/task"},
+            headers={
+                "Referer": "https://big.bilibili.com/mobile/bigPoint/task",
+                "Origin": "https://big.bilibili.com",
+            },
         )
         if not pt_err and pt_data:
             if pt_data.get("code") == 0:
@@ -815,12 +1043,14 @@ class BiliBiliCheckIn:
         return f"Lv{level} ({curr}/{nxt}，按当前速率约 {days} 天升级)"
 
     def run(self):
-        if not self.cookie_dict or "SESSDATA" not in self.cookie_dict:
+        if not self.cookie_dict or not self.sessdata:
             return "签到失败: Cookie 缺少 SESSDATA，请登录 B站后复制完整 Cookie"
         if not self.bili_jct:
             return "签到失败: Cookie 缺少 bili_jct (CSRF Token)，请复制完整 Cookie"
 
         self._ensure_buvid()
+        self._ensure_b_lsid()
+        self._ensure_bili_ticket()
         nav_info, nav_err = self.get_nav()
         if nav_err:
             return f"签到失败: {nav_err}"
@@ -838,8 +1068,6 @@ class BiliBiliCheckIn:
         if "watch" in self.tasks:
             rows.append(("观看视频", self.do_watch(picked, already_done=reward["watch"])))
         if "share" in self.tasks:
-            if "watch" in self.tasks and not reward["watch"] and not reward["share"]:
-                time.sleep(1.5)
             rows.append(("分享视频", self.do_share(picked, already_done=reward["share"])))
         if "coin" in self.tasks:
             rows.append(("投币任务", self.do_coin(nav_info, reward["coins_exp"], videos)))
@@ -889,6 +1117,7 @@ def load_accounts():
         or os.getenv("BILIBILI_COOKIES")
         or ""
     ).strip()
+    default_ua = (os.getenv("BILI_UA") or os.getenv("bili_ua") or "").strip()
     default_proxy = (os.getenv("BILI_PROXY") or os.getenv("bili_proxy") or "").strip()
     default_tasks = (os.getenv("BILI_TASKS") or os.getenv("bili_tasks") or "").strip()
     default_coin_num = BiliBiliCheckIn._to_int(os.getenv("BILI_COIN_NUM"), 0)
@@ -922,6 +1151,7 @@ def load_accounts():
                     accounts.append(
                         {
                             "cookie": cookie,
+                            "ua": str(item.get("ua") or item.get("user_agent") or "").strip() or default_ua,
                             "proxy": str(item.get("proxy", "")).strip() or default_proxy,
                             "tasks": _apply_s2c(item.get("tasks") or default_tasks, s2c),
                             "coin_num": BiliBiliCheckIn._to_int(item.get("coin_num"), default_coin_num),
@@ -937,6 +1167,7 @@ def load_accounts():
                         accounts.append(
                             {
                                 "cookie": cookie,
+                                "ua": default_ua,
                                 "proxy": default_proxy,
                                 "tasks": _apply_s2c(default_tasks, default_s2c),
                                 "coin_num": default_coin_num,
@@ -955,6 +1186,7 @@ def load_accounts():
             accounts.append(
                 {
                     "cookie": cookie,
+                    "ua": default_ua,
                     "proxy": default_proxy,
                     "tasks": _apply_s2c(default_tasks, default_s2c),
                     "coin_num": default_coin_num,
@@ -988,6 +1220,7 @@ def main():
                 save_coins_lv6=acc["save_coins_lv6"],
                 select_like=acc["select_like"],
                 up_ids=acc["up_ids"],
+                ua=acc["ua"],
                 proxy=acc["proxy"],
                 max_retries=max_retries,
             ).run()

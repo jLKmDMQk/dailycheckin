@@ -316,9 +316,8 @@ class LongforCheckIn:
             or self.DEFAULT_DXRISK_SOURCE
         )
         self.dxrisk_token = str(cfg.get("dxrisk_token") or cfg.get("x-lf-dxrisk-token") or "").strip()
-        self.dxrisk_captcha_token = str(
-            cfg.get("dxrisk_captcha_token") or cfg.get("x-lf-dxrisk-captcha-token") or ""
-        ).strip()
+        raw_captcha = str(cfg.get("dxrisk_captcha_token") or cfg.get("x-lf-dxrisk-captcha-token") or "").strip()
+        self.ignored_stale_captcha = bool(raw_captcha and raw_captcha.lower() != "undefined")
         self.user_agent = (
             str(cfg.get("user_agent") or cfg.get("user-agent") or cfg.get("ua") or self.DEFAULT_MINI_UA).strip()
             or self.DEFAULT_MINI_UA
@@ -426,7 +425,6 @@ class LongforCheckIn:
             "x-lf-channel": self.channel,
             "x-lf-bu-code": self.bu_code,
             "x-lf-dxrisk-source": self.dxrisk_source,
-            "x-lf-dxrisk-token": self.dxrisk_token,
             "Content-Type": "application/json;charset=UTF-8",
             "Accept": "application/json, text/plain, */*",
             "Accept-Language": "zh-CN,zh-Hans;q=0.9",
@@ -434,8 +432,8 @@ class LongforCheckIn:
             "Referer": self.referer,
             "User-Agent": self.user_agent,
         }
-        if self.dxrisk_captcha_token and self.dxrisk_captcha_token.lower() != "undefined":
-            headers["x-lf-dxrisk-captcha-token"] = self.dxrisk_captcha_token
+        if self.dxrisk_token:
+            headers["x-lf-dxrisk-token"] = self.dxrisk_token
         return headers
 
     def _request_json(self, method, url, **kwargs):
@@ -634,7 +632,18 @@ class LongforCheckIn:
         elif self._is_auth_error(data):
             result = ("auth", f"登录已失效，请在微信小程序「龙湖天街」用 Surge 重新抓包 ({msg or code})")
         elif self._is_risk_error(data):
-            result = ("risk", f"触发风控 [{code}]，请暂停脚本并去微信小程序手动签到 ({msg or '需要人工核实'})")
+            missing_dx = "当前凭据缺少 dxrisk_token，请在微信点一次签到重新抓包；" if not self.dxrisk_token else ""
+            if code in ("8040012", "8040016"):
+                result = (
+                    "risk",
+                    f"触发顶象滑块验证码 [{code}] ({msg or '需要人工验证'})，{missing_dx}"
+                    "本次不重试，请去微信小程序手动签到",
+                )
+            else:
+                result = (
+                    "risk",
+                    f"触发风控 [{code}]，{missing_dx}请暂停脚本并去微信小程序手动签到 ({msg or '需要人工核实'})",
+                )
         elif any(kw in msg for kw in self.ALREADY_SIGNED_KEYWORDS):
             result = ("ok", f"今日已签到 ({msg})")
         else:
@@ -647,6 +656,7 @@ class LongforCheckIn:
             "auth": ("auth", f"登录已失效，请在微信小程序「龙湖天街」用 Surge 重新抓包 ({state_err})"),
             "risk": ("risk", f"日历查询触发风控 {state_err}，未发送签到请求，请去微信小程序核实"),
             "error": ("error", f"签到日历查询失败 ({state_err})，未发送签到请求"),
+            "fail": ("fail", f"签到日历查询异常 ({state_err})，未发送签到请求"),
         }
         if state in precheck_messages:
             return precheck_messages[state]
@@ -675,6 +685,9 @@ class LongforCheckIn:
             return "签到跳过: 当前凭据仅含龙湖 App(L0) 通道（已移除 App 签到），请打开微信小程序「龙湖天街」→「日日签」用 Surge 重新抓包"
         if not self.usertoken:
             return "签到失败: 缺少微信小程序(C2)凭据，请打开微信小程序「龙湖天街」→「日日签」使用 Surge 抓包模块获取并写入 LONGFOR_COOKIE"
+
+        if self.ignored_stale_captcha:
+            print("提示: 检测到 LONGFOR_COOKIE 中含一次性 dxrisk_captcha_token，已自动忽略以避免重放过期滑块凭证")
 
         rows = []
         if self.name:

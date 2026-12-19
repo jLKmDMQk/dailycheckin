@@ -184,7 +184,6 @@
 
   const dxriskToken = pickHeader("x-lf-dxrisk-token");
   const dxriskSource = pickHeader("x-lf-dxrisk-source");
-  const dxriskCaptcha = pickHeader("x-lf-dxrisk-captcha-token");
   const ua = pickHeader("user-agent");
   const cookie = pickHeader("cookie");
 
@@ -201,9 +200,6 @@
     referer: pickHeader("referer") || prev.referer || "https://longzhu.longfor.com/",
     origin: pickHeader("origin") || prev.origin || "https://longzhu.longfor.com",
   };
-  if (dxriskCaptcha && dxriskCaptcha.toLowerCase() !== "undefined") {
-    entry.dxrisk_captcha_token = dxriskCaptcha;
-  }
   if (bodyObj.activity_no) {
     entry.sign_activity_no = String(bodyObj.activity_no);
   } else if (prev.sign_activity_no) {

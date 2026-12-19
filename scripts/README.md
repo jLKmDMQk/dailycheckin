@@ -26,6 +26,7 @@
 | [`ql_geely_galaxy.py`](./ql_geely_galaxy.py) | 吉利银河每日签到 | `0 5 0 * * *` | `GEELY_GALAXY_TOKEN`（必填，兼容 `jlyh`，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期持久化）、`GEELY_GALAXY_STATE_FILE` / `GEELY_GALAXY_PROXY` / `GEELY_GALAXY_RETRY` / `GEELY_GALAXY_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_geely_car_monitor.py`](./ql_geely_car_monitor.py) | 吉利 GRIC 车况持续上报（永久常驻自适应频控） | `@boot`（配合 Watchdog 守护） | `GEELY_GRIC_AUTH`（必填，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期与青龙热重载）、`GEELY_REPORT_URL`（上报地址）、`GEELY_WAKE_PORT` / `GEELY_WAKE_TOKEN` / `GEELY_POLL_DRIVING` / `GEELY_POLL_CHARGING` / `GEELY_POLL_IDLE_STEPS`（可选） | `requests` |
 | [`ql_watchdog.py`](./ql_watchdog.py) | 青龙 `@boot` 常驻任务守护与崩溃自愈 | `0 */10 * * * *` | `WATCHDOG_QL_CLIENT_ID` / `WATCHDOG_QL_CLIENT_SECRET`（必填，青龙应用勾选「定时任务」权限）、`WATCHDOG_QL_URL` / `WATCHDOG_TARGETS` / `WATCHDOG_AUTO_RESTART` / `WATCHDOG_MAX_RESTARTS`（可选） | `requests` |
+| [`ql_noip.py`](./ql_noip.py) | No-IP 免费域名自动续期（纯 HTTP + 内置 TOTP + 按域名会话持久化） | `0 15 9 */3 * *` | `NOIP_ACCOUNTS`（必填，JSON 数组/对象，或单账号 `NOIP_USERNAME`+`NOIP_PASSWORD`+`NOIP_TOTP_SECRET`）、`NOIP_NOTIFY_ONLY_ACTION` / `NOIP_STATE_FILE` / `NOIP_UA` / `NOIP_IMPERSONATE` / `NOIP_PROXY` / `NOIP_RETRY` / `NOIP_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 
 ## 青龙面板订阅方式
 
@@ -97,6 +98,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # 青龙 @boot 常驻任务守护
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_watchdog.py
+
+# No-IP 免费域名自动续期
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_noip.py
 ```
 
 ## 环境变量说明
@@ -339,6 +343,19 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - 对 `ql_geely_car_monitor.py` 会自动读取 `GEELY_WAKE_PORT` / `GEELY_WAKE_TOKEN` 顺带探测本机 `/health` 防止进程假死。
 - **`WATCHDOG_AUTO_RESTART`**（默认 `true`，设为 `false` 仅告警不自动拉起）、**`WATCHDOG_MAX_RESTARTS`**（默认 1 小时最多重启 `5` 次熔断）、**`WATCHDOG_ALERT_COOLDOWN`**（默认 `1800`s）、**`WATCHDOG_CLEAN_ORPHAN`**（默认 `true`，自动清理与面板脱节的孤儿 `.lock` 进程后再拉起）。
 
+### `ql_noip.py`
+
+- **`NOIP_ACCOUNTS`**（必填，同时兼容 `NOIP_ACCOUNT`、`noip_accounts`、`NOIP_USERS`）：
+  - 推荐使用 JSON 数组或对象（支持含 `:`、`&` 等任意特殊字符的密码与多账号配置，字段支持别名 `username`/`email`/`user`、`password`/`pass`/`pwd`、`totp_secret`/`totp`/`otp_secret`/`secret`/`2fa`、`ua`/`user_agent`）：
+    ```json
+    [{"username": "you@example.com", "password": "...", "totp_secret": "BASE32SECRET", "name": "主号", "proxy": "http://127.0.0.1:7890"}]
+    ```
+  - 也支持 `{"NOIP": [...]}`、`{"accounts": [...]}` 或单账号 `{...}` 对象；单账号若不想写 JSON，可直接配置独立环境变量 **`NOIP_USERNAME`** + **`NOIP_PASSWORD`**（可选 **`NOIP_TOTP_SECRET`**、**`NOIP_NAME`**）；
+  - **2FA 说明**：No-IP 对未信任设备默认要求邮箱 OTP，强烈建议先登录 No-IP 网页端 **Account → Security** 开启 **Authenticator App (TOTP)** 二步验证并填入 `totp_secret`；脚本内置纯 Python 标准库 RFC 6238 TOTP（原生支持 No-IP 16 位 80-bit Base32 密钥，无需 `pyotp` 或 `beautifulsoup4`），并在校验时勾选信任设备以减少后续登录触发。
+- **`NOIP_NOTIFY_ONLY_ACTION`**（可选，默认 `true`）：仅在发生域名续期、发现临近过期但无法自动确认的域名，或出现登录 / 2FA / 风控 / 网络错误时推送通知；设为 `false` 则每次巡检均推送。
+- **`NOIP_STATE_FILE`**（可选，默认脚本同目录 `.ql_noip_state.json`，权限 `0600`）：按 `www.noip.com` 与 `my.noip.com` 严格隔离保存会话与受信任设备 Cookie（仅按用户名哈希建索引，绝不保存密码或 TOTP 密钥），优先尝试复用本地会话访问 `/dns/records`，续期完成后自动重新拉取页面复核确认状态。
+- **`NOIP_UA`** / **`NOIP_IMPERSONATE`**（默认 `chrome136`，未安装 `curl_cffi` 自动回退 `requests`）/ **`NOIP_PROXY`** / **`NOIP_RETRY`**（默认 `3`，仅对幂等 `GET` 请求重试，登录与 2FA `POST` 绝不重试以防锁号）/ **`NOIP_NOTIFY_TITLE`**（默认 `No-IP 域名续期`）/ **`NOIP_INSECURE_TLS`**（可选）。
+
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`，并在检测到推送子线程 `SSLError`/超时等异常时自动按 `3s / 6s / 12s` 重试且不打印含 Bot Token 的原始堆栈）：
@@ -380,5 +397,5 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 
 - 所有脚本仅向对应站点官方域名（及车况脚本中用户自行配置的 `GEELY_REPORT_URL`）发起请求，不向任何第三方服务外发 Cookie 或 Token。
 - Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数或完整 Token。
-- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、吉利银河、吉利车况持续上报）默认以 `0600` 权限写入脚本同目录。
+- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、吉利银河、吉利车况持续上报、No-IP）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

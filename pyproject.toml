@@ -7,7 +7,9 @@ dependencies = [
     "rsa~=4.0",
     "urllib3~=1.26.2",
 ]
-dynamic = ["readme","requires-python","license","authors","classifiers","urls","scripts"]
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
+dynamic = ["readme", "requires-python", "authors", "classifiers", "urls", "scripts"]
 
 
 [tool.ruff]

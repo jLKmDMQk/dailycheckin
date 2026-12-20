@@ -106,7 +106,7 @@
 ## 📝 License
 
 Copyright © 2021 [Sitoi][profile-link]. <br />
-This project is [MIT](https://github.com/Sitoi/dailycheckin/blob/main/LICENSE) licensed.
+This project is [MITNC-1.0][github-license-link] licensed.
 
 <!-- LINK GROUP -->
 
@@ -119,8 +119,8 @@ This project is [MIT](https://github.com/Sitoi/dailycheckin/blob/main/LICENSE) l
 [github-forks-shield]: https://img.shields.io/github/forks/sitoi/dailycheckin?color=8ae8ff&labelColor=black&style=flat-square
 [github-issues-link]: https://github.com/sitoi/dailycheckin/issues
 [github-issues-shield]: https://img.shields.io/github/issues/sitoi/dailycheckin?color=ff80eb&labelColor=black&style=flat-square
-[github-license-link]: https://github.com/sitoi/dailycheckin/blob/main/LICENSE
-[github-license-shield]: https://img.shields.io/github/license/sitoi/dailycheckin?labelColor=black&style=flat-square
+[github-license-link]: https://github.com/jLKmDMQk/dailycheckin/blob/main/LICENSE
+[github-license-shield]: https://img.shields.io/badge/license-MITNC--1.0-red?labelColor=black&style=flat-square
 [github-stars-link]: https://github.com/sitoi/dailycheckin/stargazers
 [github-stars-shield]: https://img.shields.io/github/stars/sitoi/dailycheckin?color=ffcb47&labelColor=black&style=flat-square
 [github-releases-link]: https://github.com/sitoi/dailycheckin/releases

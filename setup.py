@@ -64,11 +64,9 @@ setup(
     packages=find_packages(exclude=("config",)),
     install_requires=REQUIRED,
     include_package_data=True,
-    license="MIT",
     zip_safe=False,
     entry_points={"console_scripts": ["dailycheckin = dailycheckin.main:checkin"]},
     classifiers=[
-        "License :: OSI Approved :: MIT License",
         "Programming Language :: Python :: 3.9",
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: Implementation :: CPython",

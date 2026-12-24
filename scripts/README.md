@@ -23,7 +23,7 @@
 | [`ql_mishop.py`](./ql_mishop.py) | 小米商城每日签到 | `0 5 0 * * *` | `MISHOP_COOKIE`（必填，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)）、`MISHOP_ACT_ID` / `MISHOP_TASK_ID` / `MISHOP_UA` / `MISHOP_PROXY` / `MISHOP_RETRY` / `MISHOP_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_youpin.py`](./ql_youpin.py) | 小米有品每日签到 | `0 5 0 * * *` | `YOUPIN_COOKIE`（必填，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)）、`YOUPIN_ACT_ID` / `YOUPIN_UA` / `YOUPIN_PROXY` / `YOUPIN_RETRY` / `YOUPIN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_qqmusic.py`](./ql_qqmusic.py) | QQ 音乐每日签到 | `0 5 0 * * *` | `QQMUSIC_COOKIE`（必填，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)，支持自动续期持久化）、`QQMUSIC_TASKS` / `QQMUSIC_STATE_FILE` / `QQMUSIC_PROXY` / `QQMUSIC_RETRY` / `QQMUSIC_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_geely_galaxy.py`](./ql_geely_galaxy.py) | 吉利银河每日签到 | `0 5 0 * * *` | `GEELY_GALAXY_TOKEN`（必填，兼容 `jlyh`，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期持久化）、`GEELY_GALAXY_STATE_FILE` / `GEELY_GALAXY_PROXY` / `GEELY_GALAXY_RETRY` / `GEELY_GALAXY_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_geely_galaxy.py`](./ql_geely_galaxy.py) | 吉利银河每日签到 | `0 5 0 * * *` | `GEELY_GALAXY_TOKEN`（必填，兼容 `jlyh`，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期持久化）、`GEELY_GALAXY_AUTO_LIKE` / `GEELY_GALAXY_STATE_FILE` / `GEELY_GALAXY_PROXY` / `GEELY_GALAXY_RETRY` / `GEELY_GALAXY_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_geely_car_monitor.py`](./ql_geely_car_monitor.py) | 吉利 GRIC 车况持续上报（永久常驻自适应频控） | `@boot`（配合 Watchdog 守护） | `GEELY_GRIC_AUTH`（必填，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期与青龙热重载）、`GEELY_REPORT_URL`（上报地址）、`GEELY_WAKE_PORT` / `GEELY_WAKE_TOKEN` / `GEELY_POLL_DRIVING` / `GEELY_POLL_CHARGING` / `GEELY_POLL_IDLE_STEPS`（可选） | `requests` |
 | [`ql_watchdog.py`](./ql_watchdog.py) | 青龙 `@boot` 常驻任务守护与崩溃自愈 | `0 */10 * * * *` | `WATCHDOG_QL_CLIENT_ID` / `WATCHDOG_QL_CLIENT_SECRET`（必填，青龙应用勾选「定时任务」权限）、`WATCHDOG_QL_URL` / `WATCHDOG_TARGETS` / `WATCHDOG_AUTO_RESTART` / `WATCHDOG_MAX_RESTARTS`（可选） | `requests` |
 | [`ql_noip.py`](./ql_noip.py) | No-IP 免费域名自动续期（纯 HTTP + 内置 TOTP + 按域名会话持久化） | `0 15 9 */3 * *` | `NOIP_ACCOUNTS`（必填，JSON 数组/对象，或单账号 `NOIP_USERNAME`+`NOIP_PASSWORD`+`NOIP_TOTP_SECRET`）、`NOIP_NOTIFY_ONLY_ACTION` / `NOIP_STATE_FILE` / `NOIP_UA` / `NOIP_IMPERSONATE` / `NOIP_PROXY` / `NOIP_RETRY` / `NOIP_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
@@ -308,7 +308,8 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`GEELY_GALAXY_TOKEN`**（必填，同时兼容 `GEELY_GALAXY_COOKIE`、`JLYH_TOKEN`、`jlyh`）：
   - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge/surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（自动提取 `refreshToken`、`deviceSN` 及设备信息头）；
   - 手动配置同时支持 JSON 数组 `[{"refreshToken": "...", "deviceSN": "..."}]` 或社区 `jlyh` 格式 `refreshToken值&deviceSN值`（多账号用换行或 `@@` 分隔）；
-  - 脚本通过标准阿里云网关 `X-Ca-Signature` 本地签名，先换取短期 `token` 再执行每日签到、查询连续签到天数、自动开启已达标的连签盲盒（含 7 天循环盲盒 / 阶段盲盒 / 补发盲盒，触发风控时提示手动开启）及可用积分查询；若服务端下发新的 `refreshToken` 会自动持久化到 `.ql_geely_galaxy_state.json`（权限 `600`）；复用同一 `deviceSN` 不会顶掉手机 App 登录态。
+  - 脚本通过标准阿里云网关 `X-Ca-Signature` 本地签名，先换取短期 `token`，未签时自动检查每日社区内容点赞前置状态（`/app/v1/sign/checkDailyUpvote`），若未完成则自动从热门话题最新社区内容中选取未点赞帖子完成点赞（`/h5/v1/square/content/createUpvote`，兼容 `USER_SIGN_000026` 兜底重试），再执行每日签到、查询连续签到天数、自动开启已达标的连签盲盒（含 7 天循环盲盒 / 阶段盲盒 / 补发盲盒，触发风控时提示手动开启）及可用积分查询；若服务端下发新的 `refreshToken` 会自动持久化到 `.ql_geely_galaxy_state.json`（权限 `600`）；复用同一 `deviceSN` 不会顶掉手机 App 登录态。
+- **`GEELY_GALAXY_AUTO_LIKE`**（可选）：默认 `true`，签前自动完成「社区内容点赞」前置任务；设为 `false` 关闭（也支持 JSON 单账号 `autoLike` 覆盖）。
 - **`GEELY_GALAXY_STATE_FILE`** / **`GEELY_GALAXY_PROXY`** / **`GEELY_GALAXY_RETRY`**（默认 `3`）/ **`GEELY_GALAXY_NOTIFY_TITLE`**（可选）。
 
 ### `ql_geely_car_monitor.py`

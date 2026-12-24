@@ -19,11 +19,13 @@ cron: 0 5 0 * * *
    - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
 4. GEELY_GALAXY_STATE_FILE (可选)
    - refreshToken 滚动续期本地缓存路径, 默认同目录 .ql_geely_galaxy_state.json (权限 0600)
-5. GEELY_GALAXY_NOTIFY_TITLE (可选)
+5. GEELY_GALAXY_AUTO_LIKE (可选)
+   - 是否自动完成签到前置「社区内容点赞」任务, 默认 true (设为 false 关闭)
+6. GEELY_GALAXY_NOTIFY_TITLE (可选)
    - 推送通知标题, 默认为「吉利银河每日签到」
 
 安全说明:
-- 所有请求仅发往吉利银河官方域名 (galaxy-user-api.geely.com / galaxy-app.geely.com)
+- 所有请求仅发往吉利银河官方域名 (galaxy-user-api.geely.com / galaxy-app.geely.com / galaxy-api-gw-toc.geely.com)
 - 阿里云网关 X-Ca-Signature 签名完全在本地通过标准 HMAC-SHA256 计算, 不依赖任何第三方签名服务
 """
 
@@ -237,20 +239,27 @@ class RefreshTokenStateStore:
 class GeelyGalaxyCheckIn:
     USER_HOST = "galaxy-user-api.geely.com"
     APP_HOST = "galaxy-app.geely.com"
+    TOC_HOST = "galaxy-api-gw-toc.geely.com"
 
     USER_APP_KEY = "204179735"
     USER_APP_SECRET = "UhmsX3xStU4vrGHGYtqEXahtkYuQncMf"
     SIGN_APP_KEY = "204453306"
     SIGN_APP_SECRET = "uUwSi6m9m8Nx3Grx7dQghyxMpOXJKDGu"
+    TOC_APP_KEY = "204603894"
+    TOC_APP_SECRET = "7u0xOUf41RRyVyJSVcSx2ofL6R7pGNkj"
 
     EP_LOGIN_REFRESH = "/api/v1/login/refresh"
     EP_SIGN_STATE = "/app/v1/sign/state"
+    EP_CHECK_DAILY_UPVOTE = "/app/v1/sign/checkDailyUpvote"
     EP_SIGN_ADD = "/app/v1/sign/add"
     EP_SIGN_BASE_DATA = "/app/v1/sign/getBaseData"
     EP_OPEN_MYSTERY_BOX = "/app/v1/sign/openMysteryBox"
     EP_POINTS_GET = "/h5/v1/points/get"
+    EP_TOPIC_PAGE = "/h5/v1/topic/page"
+    EP_TOPIC_CONTENT_PAGE = "/h5/v1/topic/content/page"
+    EP_CONTENT_CREATE_UPVOTE = "/h5/v1/square/content/createUpvote"
 
-    DEFAULT_APP_VERSION = "1.46.0"
+    DEFAULT_APP_VERSION = "2.0.0"
     DEFAULT_PLATFORM = "Android"
     TENANT_ID = "569001701001"
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
@@ -260,7 +269,7 @@ class GeelyGalaxyCheckIn:
     _DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-    def __init__(self, account, *, proxy="", max_retries=DEFAULT_RETRIES, state_file=""):
+    def __init__(self, account, *, proxy="", max_retries=DEFAULT_RETRIES, state_file="", auto_like=True):
         cfg = account if isinstance(account, dict) else {}
         self.name = str(cfg.get("name") or cfg.get("nickname") or "").strip()
         self.seed_refresh_token = str(cfg.get("refreshToken") or cfg.get("refresh_token") or "").strip()
@@ -271,6 +280,8 @@ class GeelyGalaxyCheckIn:
         self.dev_brand = str(cfg.get("devBrand") or cfg.get("gl_dev_brand") or "").strip()
         self.os_version = str(cfg.get("osVersion") or cfg.get("gl_os_version") or "").strip()
         self.app_build = str(cfg.get("appBuild") or cfg.get("gl_app_build") or "").strip()
+        raw_auto_like = cfg.get("autoLike", cfg.get("auto_like", auto_like))
+        self.auto_like = self._parse_bool(raw_auto_like, default=bool(auto_like))
 
         self.proxy = str(cfg.get("proxy") or proxy or "").strip()
         self.max_retries = max(0, int(max_retries))
@@ -279,10 +290,24 @@ class GeelyGalaxyCheckIn:
         self.access_token = ""
         self.refresh_expire_at = 0.0
         self.refresh_rotated = False
+        self._last_sign_need_upvote = False
 
         self.session = requests.Session()
         if self.proxy:
             self.session.proxies.update({"http": self.proxy, "https": self.proxy})
+
+    @staticmethod
+    def _parse_bool(value, *, default=True):
+        if isinstance(value, bool):
+            return value
+        if value is None:
+            return default
+        raw = str(value).strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off"):
+            return False
+        return default
 
     @staticmethod
     def _format_error(exc, retries=0):
@@ -349,7 +374,61 @@ class GeelyGalaxyCheckIn:
         digest = hmac.new(secret.encode(), string_to_sign.encode(), hashlib.sha256).digest()
         return base64.b64encode(digest).decode("ascii")
 
-    def _build_headers(self, *, method, app_key, path, body_str="", method_type="6"):
+    @classmethod
+    def _calculate_toc_signature(cls, *, method, accept, content_type, nonce, timestamp, path):
+        sorted_path = cls._sort_query_params(path)
+        string_to_sign = (
+            f"{method}\n"
+            f"{accept}\n"
+            f"\n"
+            f"{content_type}\n"
+            f"\n"
+            f"X-Ca-Key:{cls.TOC_APP_KEY}\n"
+            f"X-Ca-Nonce:{nonce}\n"
+            f"X-Ca-Signature-Method:HmacSHA256\n"
+            f"X-Ca-Timestamp:{timestamp}\n"
+            f"{sorted_path}"
+        )
+        digest = hmac.new(cls.TOC_APP_SECRET.encode(), string_to_sign.encode(), hashlib.sha256).digest()
+        return base64.b64encode(digest).decode("ascii")
+
+    def _build_toc_headers(self, *, method, path, extra_headers=None):
+        accept = "application/json; charset=utf-8"
+        content_type = "application/json;charset=UTF-8"
+        nonce = str(uuid.uuid4())
+        timestamp = str(int(time.time() * 1000))
+        signature = self._calculate_toc_signature(
+            method=method.upper(),
+            accept=accept,
+            content_type=content_type,
+            nonce=nonce,
+            timestamp=timestamp,
+            path=path,
+        )
+        headers = {
+            "Accept": accept,
+            "content-type": content_type,
+            "X-Ca-Key": self.TOC_APP_KEY,
+            "X-Ca-Nonce": nonce,
+            "X-Ca-Signature-Method": "HmacSHA256",
+            "X-Ca-Timestamp": timestamp,
+            "X-Ca-Signature-Headers": "X-Ca-Key,X-Ca-Timestamp,X-Ca-Nonce,X-Ca-Signature-Method",
+            "X-Ca-Signature": signature,
+            "appId": "galaxy-app",
+            "appVersion": self.app_version,
+            "platform": self.platform,
+            "deviceSN": self.device_sn,
+            "Cache-Control": "no-cache",
+            "Accept-Encoding": "gzip",
+        }
+        if self.access_token:
+            headers["token"] = self.access_token
+            headers["Authorization"] = self.access_token
+        if extra_headers:
+            headers.update(extra_headers)
+        return headers
+
+    def _build_headers(self, *, method, app_key, path, body_str="", method_type="6", extra_headers=None):
         date_str, timestamp = self._format_date_and_timestamp()
         nonce = str(uuid.uuid4())
         accept = "application/json; charset=utf-8"
@@ -422,9 +501,11 @@ class GeelyGalaxyCheckIn:
             headers["content-md5"] = content_md5
         if self.access_token:
             headers["token"] = self.access_token
+        if extra_headers:
+            headers.update(extra_headers)
         return headers
 
-    def _request_json(self, method, host, path, *, app_key, body_dict=None, method_type="6"):
+    def _request_json(self, method, host, path, *, app_key, body_dict=None, method_type="6", extra_headers=None):
         body_str = json.dumps(body_dict, ensure_ascii=False, separators=(",", ":")) if body_dict is not None else ""
         url = f"https://{host}{path}"
         retryable = (
@@ -434,13 +515,17 @@ class GeelyGalaxyCheckIn:
         )
         last_exc = None
         for attempt in range(self.max_retries + 1):
-            headers = self._build_headers(
-                method=method,
-                app_key=app_key,
-                path=path,
-                body_str=body_str,
-                method_type=method_type,
-            )
+            if app_key == self.TOC_APP_KEY:
+                headers = self._build_toc_headers(method=method, path=path, extra_headers=extra_headers)
+            else:
+                headers = self._build_headers(
+                    method=method,
+                    app_key=app_key,
+                    path=path,
+                    body_str=body_str,
+                    method_type=method_type,
+                    extra_headers=extra_headers,
+                )
             try:
                 resp = self.session.request(
                     method,
@@ -527,6 +612,145 @@ class GeelyGalaxyCheckIn:
             return None, msg
         return data.get("data") is True, ""
 
+    def check_daily_upvote(self):
+        data, err = self._request_json(
+            "POST",
+            self.TOC_HOST,
+            self.EP_CHECK_DAILY_UPVOTE,
+            app_key=self.TOC_APP_KEY,
+            body_dict={},
+        )
+        if err:
+            return None, err
+        code = data.get("code")
+        if code not in (0, "0", "success", "SUCCESS", 200, "200"):
+            msg = str(data.get("message") or data.get("msg") or f"code={code}").strip()
+            return None, msg
+        val = data.get("data")
+        done = val is True or val == 1 or (isinstance(val, str) and val.strip().lower() == "true")
+        return done, ""
+
+    def fetch_community_candidates(self, *, max_topics=3, page_size=10):
+        topics_resp, err = self._request_json(
+            "POST",
+            self.APP_HOST,
+            self.EP_TOPIC_PAGE,
+            app_key=self.SIGN_APP_KEY,
+            body_dict={"pageNum": 1, "pageSize": max(max_topics, 5), "status": 1},
+        )
+        if err:
+            return [], err
+        if topics_resp.get("code") not in (0, "0", "success", "SUCCESS", 200, "200"):
+            msg = str(topics_resp.get("message") or topics_resp.get("msg") or f"code={topics_resp.get('code')}").strip()
+            return [], msg
+
+        topic_list = ((topics_resp.get("data") or {}).get("list")) if isinstance(topics_resp.get("data"), dict) else []
+        if not isinstance(topic_list, list) or not topic_list:
+            return [], "社区话题列表为空"
+
+        candidates = []
+        seen = set()
+        last_err = ""
+        for topic in topic_list[:max_topics]:
+            if not isinstance(topic, dict):
+                continue
+            topic_id = topic.get("id")
+            if topic_id is None or str(topic_id).strip() == "":
+                continue
+            posts_resp, posts_err = self._request_json(
+                "POST",
+                self.APP_HOST,
+                self.EP_TOPIC_CONTENT_PAGE,
+                app_key=self.SIGN_APP_KEY,
+                body_dict={
+                    "id": topic_id,
+                    "pageNum": 1,
+                    "pageSize": page_size,
+                    "sort": 1,
+                    "types": [9, 10, 23],
+                },
+            )
+            if posts_err:
+                last_err = posts_err
+                continue
+            if posts_resp.get("code") not in (0, "0", "success", "SUCCESS", 200, "200"):
+                last_err = str(
+                    posts_resp.get("message") or posts_resp.get("msg") or f"code={posts_resp.get('code')}"
+                ).strip()
+                continue
+            items = ((posts_resp.get("data") or {}).get("list")) if isinstance(posts_resp.get("data"), dict) else []
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict) or item.get("delete") is True or item.get("isUpvote") is True:
+                    continue
+                sub = next(
+                    (item.get(k) for k in ("dynamic", "longtext", "video") if isinstance(item.get(k), dict)),
+                    {},
+                )
+                if sub.get("delete") is True or sub.get("isUpvote") is True:
+                    continue
+                cid = str(item.get("contentId") or sub.get("id") or "").strip()
+                if cid and cid not in seen:
+                    seen.add(cid)
+                    candidates.append(cid)
+            if len(candidates) >= 5:
+                break
+        return candidates, ("" if candidates else (last_err or "未找到可点赞的社区内容"))
+
+    def create_content_upvote(self, content_id):
+        data, err = self._request_json(
+            "POST",
+            self.APP_HOST,
+            self.EP_CONTENT_CREATE_UPVOTE,
+            app_key=self.SIGN_APP_KEY,
+            body_dict={"id": str(content_id), "needCache": "0"},
+            method_type="3",
+            extra_headers={"needCache": "0"},
+        )
+        if err:
+            return "error", err
+
+        code = data.get("code")
+        code_str = str(code or "").strip()
+        msg = str(data.get("message") or data.get("msg") or "").strip()
+
+        if code in (0, "0", "success", "SUCCESS", 200, "200"):
+            payload = data.get("data")
+            val = payload.get("value") if isinstance(payload, dict) and "value" in payload else None
+            if val is False or (isinstance(val, str) and val.strip().lower() == "false"):
+                return "error", msg or "接口返回点赞失败"
+            return "ok", ""
+        if code_str == "R00100":
+            result = ("ok", msg or "R00100")
+        elif code_str == "R00001":
+            result = ("risk", "触发版本校验 (R00001: 当前版本过低，请更新 appVersion)")
+        elif code_str.startswith("R00") or code_str in ("user-login-invalid-expired", "token.unchecked"):
+            result = ("risk", f"触发风控或登录态异常 ({code_str}: {msg or '请在 App 手动完成点赞并签到'})")
+        elif any(kw in msg for kw in ("已点赞", "已经点赞", "重复")):
+            result = ("already", msg or "已点赞")
+        else:
+            result = ("error", msg or f"code={code}")
+        return result
+
+    def complete_daily_upvote(self):
+        candidates, err = self.fetch_community_candidates()
+        if not candidates:
+            return False, f"获取社区内容失败 ({err or '列表为空'})"
+
+        last_err = "点赞未成功"
+        for idx, cid in enumerate(candidates[:3]):
+            if idx > 0:
+                time.sleep(1)
+            status, detail = self.create_content_upvote(cid)
+            if status == "ok":
+                extra = f"，{detail}" if detail else ""
+                return True, f"已自动点赞 (内容 {cid}{extra})"
+            if status == "risk":
+                return False, detail
+            last_err = f"内容 {cid}: {detail}"
+        return False, f"自动点赞失败 ({last_err})"
+
     def fetch_sign_base_data(self):
         data, err = self._request_json("GET", self.APP_HOST, self.EP_SIGN_BASE_DATA, app_key=self.SIGN_APP_KEY)
         if err:
@@ -557,6 +781,7 @@ class GeelyGalaxyCheckIn:
         return False, msg or f"code={code}"
 
     def submit_sign(self):
+        self._last_sign_need_upvote = False
         data, err = self._request_json(
             "POST",
             self.APP_HOST,
@@ -568,6 +793,7 @@ class GeelyGalaxyCheckIn:
         if err:
             return False, f"失败 ({err})", []
         code = data.get("code")
+        code_str = str(code or "").strip()
         msg = str(data.get("message") or data.get("msg") or "").strip()
         if code in (0, "0", "success"):
             payload = data.get("data")
@@ -589,7 +815,54 @@ class GeelyGalaxyCheckIn:
             return True, f"签到成功{suffix}", pops
         if any(kw in msg for kw in ("已签到", "已签", "重复")):
             return True, "今日已签到", []
+        if code_str == "USER_SIGN_000026" or "社区内容点赞" in msg:
+            self._last_sign_need_upvote = True
         return False, f"失败 ({msg or f'code={code}'})", []
+
+    def _perform_daily_sign(self, rows):
+        signed, state_err = self.fetch_sign_state()
+        if signed is True:
+            rows.append(("签到结果", "今日已签到"))
+            return []
+        if state_err:
+            print(f"[警告] 查询今日签到状态失败 ({state_err})，继续尝试签到")
+
+        upvoted, upvote_check_err = self.check_daily_upvote()
+        did_auto_upvote = False
+        upvote_note = ""
+        if upvoted is True:
+            upvote_note = "今日已完成"
+        elif upvoted is False:
+            if self.auto_like:
+                like_ok, like_msg = self.complete_daily_upvote()
+                did_auto_upvote = like_ok
+                upvote_note = like_msg
+                if like_ok:
+                    time.sleep(1.5)
+            else:
+                upvote_note = "未完成 (已关闭 GEELY_GALAXY_AUTO_LIKE 自动点赞)"
+        elif upvote_check_err:
+            print(f"[警告] 查询每日点赞前置状态失败 ({upvote_check_err})，继续尝试签到")
+
+        if upvoted is False and not did_auto_upvote:
+            if upvote_note:
+                rows.append(("前置点赞", upvote_note))
+            rows.append(("签到结果", "未签到 (请先完成社区内容点赞)"))
+            return []
+
+        sign_ok, sign_msg, sign_pops = self.submit_sign()
+        if not sign_ok and self._last_sign_need_upvote and self.auto_like and not did_auto_upvote:
+            print("[提示] 签到提示需先完成社区内容点赞，尝试自动点赞后重试签到")
+            like_ok, like_msg = self.complete_daily_upvote()
+            upvote_note = like_msg
+            if like_ok:
+                time.sleep(1.5)
+                _, sign_msg, sign_pops = self.submit_sign()
+
+        if upvote_note:
+            rows.append(("前置点赞", upvote_note))
+        rows.append(("签到结果", sign_msg))
+        return sign_pops
 
     def _process_mystery_boxes(self, sign_pops, base_data):
         notes = []
@@ -683,15 +956,7 @@ class GeelyGalaxyCheckIn:
             if parts:
                 rows.append(("凭证状态", "，".join(parts)))
 
-        signed, state_err = self.fetch_sign_state()
-        sign_pops = []
-        if signed is True:
-            rows.append(("签到结果", "今日已签到"))
-        else:
-            if state_err:
-                print(f"[警告] 查询今日签到状态失败 ({state_err})，继续尝试签到")
-            _, sign_msg, sign_pops = self.submit_sign()
-            rows.append(("签到结果", sign_msg))
+        sign_pops = self._perform_daily_sign(rows)
 
         base_data, _ = self.fetch_sign_base_data()
         continue_days = self._to_optional_int((base_data or {}).get("continueDays"))
@@ -716,6 +981,10 @@ def parse_max_retries():
     if raw.isdigit():
         return int(raw)
     return GeelyGalaxyCheckIn.DEFAULT_RETRIES
+
+
+def parse_auto_like():
+    return GeelyGalaxyCheckIn._parse_bool(os.getenv("GEELY_GALAXY_AUTO_LIKE"), default=True)
 
 
 def _parse_text_account(line, default_proxy):
@@ -787,6 +1056,7 @@ def main():
 
     max_retries = parse_max_retries()
     state_file = (os.getenv("GEELY_GALAXY_STATE_FILE") or "").strip()
+    auto_like = parse_auto_like()
     results = []
     for idx, acc in enumerate(accounts, start=1):
         if idx > 1:
@@ -797,6 +1067,7 @@ def main():
                 acc,
                 max_retries=max_retries,
                 state_file=state_file,
+                auto_like=auto_like,
             ).run()
         except Exception as exc:
             res = f"签到异常: {GeelyGalaxyCheckIn._format_error(exc, max_retries)}"

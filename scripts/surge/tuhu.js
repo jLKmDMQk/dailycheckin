@@ -11,7 +11,7 @@
  * hostname = %APPEND% api.tuhu.cn, gateway.tuhu.cn, cl-gateway.tuhu.cn
  *
  * [Script]
- * 途虎养车抓Cookie = type=http-request,pattern=^https:\/\/(api\.tuhu\.cn\/User\/GetInternalCenterInfo|(cl-)?gateway\.tuhu\.cn\/.*(getCurrentUserInfo|getSignInInfo|userCheckIn)),requires-body=false,max-size=0,script-path=https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge/tuhu.js,argument="ql_url=http://你的青龙IP:5700&ql_client_id=你的ClientID&ql_client_secret=你的ClientSecret&env_name=TUHU_TOKEN"
+ * 途虎养车抓Cookie = type=http-request,pattern=^https:\/\/(api\.tuhu\.cn\/User\/GetInternalCenterInfo|(cl-)?gateway\.tuhu\.cn\/.*(getCurrentUserInfo|getSignInInfo|userCheckIn)),requires-body=false,max-size=0,script-path=https://cdn.jsdelivr.net/gh/jLKmDMQk/dailycheckin@standalone-scripts/scripts/surge/tuhu.js,argument="ql_url=http://你的青龙IP:5700&ql_client_id=你的ClientID&ql_client_secret=你的ClientSecret&env_name=TUHU_TOKEN"
  *
  * ===== 参数说明 (argument) =====
  * - ql_url           : 青龙面板地址，例如 http://192.168.1.10:5700 (留空则只本地复制)

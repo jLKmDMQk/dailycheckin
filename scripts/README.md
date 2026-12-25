@@ -384,7 +384,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 在 Surge 中直接安装合并模块（使用 `#!arguments` 只需填一次青龙地址、Client ID 和 Client Secret，全部 `xxx Get Cookie` 脚本共用；抓完后建议关闭模块）：
 
 ```text
-https://cdn.jsdelivr.net/gh/jLKmDMQk/dailycheckin@standalone-scripts/scripts/surge/surge_ql_cookie.sgmodule
+https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/surge/surge_ql_cookie.sgmodule
 ```
 
 | 站点 | 对应青龙变量 | 推荐触发方式（开启模块与 MITM 后） |

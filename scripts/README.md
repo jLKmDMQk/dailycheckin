@@ -27,6 +27,7 @@
 | [`ql_geely_car_monitor.py`](./ql_geely_car_monitor.py) | 吉利 GRIC 车况持续上报（永久常驻自适应频控） | `@boot`（配合 Watchdog 守护） | `GEELY_GRIC_AUTH`（必填，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)，支持 `refreshToken` 自动续期与青龙热重载）、`GEELY_REPORT_URL`（上报地址）、`GEELY_WAKE_PORT` / `GEELY_WAKE_TOKEN` / `GEELY_POLL_DRIVING` / `GEELY_POLL_CHARGING` / `GEELY_POLL_IDLE_STEPS`（可选） | `requests` |
 | [`ql_watchdog.py`](./ql_watchdog.py) | 青龙 `@boot` 常驻任务守护与崩溃自愈 | `0 */10 * * * *` | `WATCHDOG_QL_CLIENT_ID` / `WATCHDOG_QL_CLIENT_SECRET`（必填，青龙应用勾选「定时任务」权限）、`WATCHDOG_QL_URL` / `WATCHDOG_TARGETS` / `WATCHDOG_AUTO_RESTART` / `WATCHDOG_MAX_RESTARTS`（可选） | `requests` |
 | [`ql_noip.py`](./ql_noip.py) | No-IP 免费域名自动续期（纯 HTTP + 内置 TOTP + 按域名会话持久化） | `0 15 9 */3 * *` | `NOIP_ACCOUNTS`（必填，JSON 数组/对象，或单账号 `NOIP_USERNAME`+`NOIP_PASSWORD`+`NOIP_TOTP_SECRET`）、`NOIP_NOTIFY_ONLY_ACTION` / `NOIP_STATE_FILE` / `NOIP_UA` / `NOIP_IMPERSONATE` / `NOIP_PROXY` / `NOIP_RETRY` / `NOIP_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
+| [`ql_meowvps.py`](./ql_meowvps.py) | MeowVPS 每日签到（支持账号密码自动登录或 Cookie） | `0 5 0 * * *` | `MEOWVPS_COOKIE`（支持 `meow_session` Cookie、JSON 账号密码或单账号 `MEOWVPS_USERNAME`+`MEOWVPS_PASSWORD`，配套 [Surge 模块](./surge/surge_ql_cookie.sgmodule)）、`MEOWVPS_STATE_FILE` / `MEOWVPS_UA` / `MEOWVPS_IMPERSONATE` / `MEOWVPS_PROXY` / `MEOWVPS_RETRY` / `MEOWVPS_NOTIFY_TITLE`（可选） | `curl_cffi`（可选，缺省回退 `requests`） |
 
 ## 青龙面板订阅方式
 
@@ -101,6 +102,9 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 # No-IP 免费域名自动续期
 ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_noip.py
+
+# MeowVPS 每日签到
+ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scripts/ql_meowvps.py
 ```
 
 ## 环境变量说明
@@ -357,6 +361,18 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 - **`NOIP_STATE_FILE`**（可选，默认脚本同目录 `.ql_noip_state.json`，权限 `0600`）：按 `www.noip.com` 与 `my.noip.com` 严格隔离保存会话与受信任设备 Cookie（仅按用户名哈希建索引，绝不保存密码或 TOTP 密钥），优先尝试复用本地会话访问 `/dns/records`，续期完成后自动重新拉取页面复核确认状态。
 - **`NOIP_UA`** / **`NOIP_IMPERSONATE`**（默认 `chrome136`，未安装 `curl_cffi` 自动回退 `requests`）/ **`NOIP_PROXY`** / **`NOIP_RETRY`**（默认 `3`，仅对幂等 `GET` 请求重试，登录与 2FA `POST` 绝不重试以防锁号）/ **`NOIP_NOTIFY_TITLE`**（默认 `No-IP 域名续期`）/ **`NOIP_INSECURE_TLS`**（可选）。
 
+### `ql_meowvps.py`
+
+- **`MEOWVPS_COOKIE`**（必填，同时兼容 `MEOWVPS_ACCOUNTS`、`MEOWVPS_COOKIES`）：
+  - **方式 A（推荐，账号密码自动登录 + 本地会话缓存免重抓）**：填写 JSON 数组/对象：
+    ```json
+    [{"username": "你的用户名", "password": "你的密码", "name": "主号", "proxy": "http://127.0.0.1:7890"}]
+    ```
+    单账号也可直接配置独立环境变量 **`MEOWVPS_USERNAME`** + **`MEOWVPS_PASSWORD`**（可选 **`MEOWVPS_NAME`**）；脚本会先复用本地缓存的 `meow_session`，仅在过期时自动调用 `/auth/login/local` 重新登录并刷新缓存。
+  - **方式 B（Cookie）**：推荐使用配套 [surge_ql_cookie.sgmodule](./surge/surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**，或从浏览器复制包含 `meow_session` 的 Cookie 字符串（多账号支持 JSON 数组、换行或青龙多条同名变量 `&` 拼接）。
+- **`MEOWVPS_STATE_FILE`**（可选，默认脚本同目录 `.ql_meowvps_state.json`，权限 `0600`）：仅保存 `meowvps.com` 会话 Cookie，绝不保存密码。
+- **`MEOWVPS_UA`** / **`MEOWVPS_IMPERSONATE`**（默认 `chrome136`，未安装 `curl_cffi` 自动回退 `requests`）/ **`MEOWVPS_PROXY`** / **`MEOWVPS_RETRY`**（默认 `3`，仅对幂等 `GET` 重试）/ **`MEOWVPS_NOTIFY_TITLE`**（默认 `MeowVPS 每日签到`）/ **`MEOWVPS_INSECURE_TLS`**（可选）。
+
 ## 通知推送说明
 
 所有独立脚本会自动按以下顺序查找并发送通知（自动关闭青龙 `notify.py` 末尾的一言 `HITOKOTO`，并在检测到推送子线程 `SSLError`/超时等异常时自动按 `3s / 6s / 12s` 重试且不打印含 Bot Token 的原始堆栈）：
@@ -393,10 +409,11 @@ https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-scripts/scrip
 | 小米有品 | `YOUPIN_COOKIE` | 打开小米有品 App 进「我的 → 红包 / 签到有礼」停留 1 秒 |
 | 吉利银河 | `GEELY_GALAXY_TOKEN` | 打开吉利银河 App（等待 token 自动刷新 `/api/v1/login/refresh` 触发，或退出后重新登录一次即可自动抓取 `refreshToken` + `deviceSN`） |
 | 吉利GRIC车况 | `GEELY_GRIC_AUTH` | 打开吉利 App 进车辆主页刷新车况抓 `x-vehicle-identifier` 与签名头；若触发 `user/auth/(get\|refresh)/token`（重登或自然续期）还会自动合并 `refreshToken` 实现长期免重抓 |
+| MeowVPS | `MEOWVPS_COOKIE` | Safari 登录打开 `https://meowvps.com/account`（自动捕获 HttpOnly `meow_session` 与匹配 UA；也可直接用账号密码免抓包） |
 
 ## 安全说明
 
 - 所有脚本仅向对应站点官方域名（及车况脚本中用户自行配置的 `GEELY_REPORT_URL`）发起请求，不向任何第三方服务外发 Cookie 或 Token。
 - Cookie 均按目标站点域名绑定并拦截跨站重定向，异常日志自动脱敏不打印原始 URL 参数或完整 Token。
-- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、吉利银河、吉利车况持续上报、No-IP）默认以 `0600` 权限写入脚本同目录。
+- 本地状态持久化文件（龙湖小程序、阿里云盘、QQ 音乐、吉利银河、吉利车况持续上报、No-IP、MeowVPS）默认以 `0600` 权限写入脚本同目录。
 - 默认开启 HTTPS 证书校验（`verify=True`）；若你的代理环境使用自签证书，可按需设置全局 `INSECURE_TLS=true` 或单脚本 `<SITE>_INSECURE_TLS=true` 关闭校验。

@@ -20,7 +20,7 @@ cron: 0 5 0 * * *
 4. SMZDM_TASKS (可选)
    - 逗号分隔启用任务列表, 默认全部启用: checkin,extra,vip,lottery,daily,testing,crowd
    - checkin: 每日签到与奖励查询 | extra: 连签额外奖励 | vip: 账号与会员信息(含经验变化)
-   - lottery: APP 原生任务抽奖 (/task/lottery) | daily: 每日任务(浏览/点赞/收藏/关注/分享/幸运屋/事件上报/可选评论 + 阶段领奖, 点赞关注收藏评论做完自动取消/删除)
+   - lottery: APP 原生任务抽奖 (/task/lottery) | daily: 每日任务(浏览/点赞/收藏/关注/分享/幸运屋/事件上报 + 阶段领奖, 点赞关注收藏做完自动取消)
    - testing: 全民众测任务(浏览/点赞/收藏/分享, 点赞收藏做完自动取消)与能量值查询 | crowd: 幸运屋 0 碎银免费抽奖
 5. SMZDM_DAILY_FOLLOW (可选)
    - 是否在 daily 中执行关注任务(用户/栏目/品牌/兴趣, 完成后自动取关或恢复原状态), 默认 true
@@ -28,14 +28,12 @@ cron: 0 5 0 * * *
    - daily 遇到幸运屋任务且无免费档时, 是否允许参与不超过 5 碎银的幸运屋以完成任务, 默认 true (独立 crowd 模块仍严格仅参与 0 碎银免费档)
 7. SMZDM_CROWD_KEYWORD (可选)
    - 幸运屋 5 碎银抽奖优先匹配的标题关键词
-8. SMZDM_COMMENT (可选)
-   - 评论任务文案(单条需大于 10 字, 多条用换行或 | 分隔), 配置后执行发评并在停留后自动删除评论
-9. SMZDM_STATE_FILE (可选)
+8. SMZDM_STATE_FILE (可选)
    - 经验/资产变化对比用的本地快照路径 (仅存账号哈希指纹与数值, 不存 Cookie/凭据, 权限 0600)
    - 默认保存在脚本同目录 .ql_smzdm_state.json; 设为 off / none 可关闭本地快照
-10. SMZDM_RETRY (可选)
+9. SMZDM_RETRY (可选)
    - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
-11. SMZDM_NOTIFY_TITLE (可选)
+10. SMZDM_NOTIFY_TITLE (可选)
    - 推送通知标题, 默认为「什么值得买每日签到」
 """
 
@@ -467,8 +465,6 @@ class SmzdmCheckIn:
     SHARE_COMPLETE_URL = "https://user-api.smzdm.com/share/complete_share_rule"
     SHARE_DAILY_REWARD_URL = "https://user-api.smzdm.com/share/daily_reward"
     SHARE_CALLBACK_URL = "https://user-api.smzdm.com/share/callback"
-    COMMENT_SUBMIT_URL = "https://comment-api.smzdm.com/comments/submit"
-    COMMENT_DELETE_URL = "https://comment-api.smzdm.com/comments/delete_comment"
     ARTICLE_DETAIL_URL = "https://article-api.smzdm.com/article_detail/{article_id}"
     ARTICLE_RANKING_URL = "https://article-api.smzdm.com/ranking_list/article_and_biji"
     TAG_ARTICLES_URL = "https://article-api.smzdm.com/shaiwu/shaiwu_juhe_new"
@@ -528,7 +524,6 @@ class SmzdmCheckIn:
         enable_daily_follow=True,
         allow_crowd_silver_5=True,
         crowd_keyword="",
-        comment_texts=None,
         state_store=None,
     ):
         self.raw_cookie = self.sanitize_cookie(cookie)
@@ -543,7 +538,6 @@ class SmzdmCheckIn:
         self.enable_daily_follow = bool(enable_daily_follow)
         self.allow_crowd_silver_5 = bool(allow_crowd_silver_5)
         self.crowd_keyword = (crowd_keyword or "").strip()
-        self.comment_texts = [t.strip() for t in (comment_texts or []) if len(t.strip()) > 10]
         self.state_store = (
             state_store
             if state_store is not None
@@ -1907,59 +1901,6 @@ class SmzdmCheckIn:
                 self._sleep_jitter(2.0, 4.0)
         return True
 
-    def _delete_comment(self, comment_id):
-        if not comment_id:
-            return False
-        try:
-            body = self._post_app_json(self.COMMENT_DELETE_URL, {"comment_id": str(comment_id)})
-            return self._is_success(body)
-        except Exception:
-            return False
-
-    def _execute_comment_task(self):
-        """Post one comment from SMZDM_COMMENT and always delete it afterwards."""
-        if not self.comment_texts:
-            return "skip"
-        articles = self._fetch_ranking_articles(count=20)
-        if not articles:
-            return "fail"
-        art = random.choice(articles)
-        art_id = art["article_id"]
-        ch_id = art["channel_id"]
-        content = random.choice(self.comment_texts)
-
-        self._fetch_article_detail(art_id, is_haojia=art["is_haojia"])
-        self._sleep_jitter(2.0, 4.0)
-        try:
-            submit_body = self._post_app_json(
-                self.COMMENT_SUBMIT_URL,
-                {
-                    "touchstone_event": "",
-                    "reply_from": 3,
-                    "smiles": 0,
-                    "atta": 0,
-                    "parentid": 0,
-                    "token": self.sess,
-                    "article_id": art_id,
-                    "channel_id": ch_id,
-                    "content": content,
-                },
-            )
-        except Exception:
-            return "fail"
-        if not self._is_success(submit_body):
-            return "fail"
-
-        cdata = submit_body.get("data") if isinstance(submit_body.get("data"), dict) else {}
-        comment_id = str(cdata.get("comment_ID") or cdata.get("comment_id") or "").strip()
-        try:
-            self._sleep_jitter(15.0, 22.0)
-        finally:
-            if comment_id and not self._delete_comment(comment_id):
-                self._sleep_jitter(8.0, 12.0)
-                self._delete_comment(comment_id)
-        return "done"
-
     def _execute_event_report_task(self, event_type, task):
         url = dict(self.EVENT_REPORT_URLS).get(event_type)
         task_id = str(task.get("task_id") or "").strip()
@@ -2027,9 +1968,6 @@ class SmzdmCheckIn:
         elif event_type == "interactive.share":
             self._sleep_jitter(1.5, 3.0)
             outcome = "done" if self._execute_share_task(task) else "fail"
-        elif event_type == "interactive.comment":
-            self._sleep_jitter(1.5, 3.0)
-            outcome = self._execute_comment_task()
         elif event_type == "guide.crowd":
             self._sleep_jitter(1.5, 3.0)
             outcome = self._execute_crowd_task()
@@ -2649,13 +2587,6 @@ def load_accounts():
     return accounts
 
 
-def parse_comment_texts():
-    raw = (os.getenv("SMZDM_COMMENT") or "").strip()
-    if not raw:
-        return []
-    return [item.strip() for item in re.split(r"[\n|]+", raw) if len(item.strip()) > 10]
-
-
 def main():
     accounts = load_accounts()
     if not accounts:
@@ -2667,7 +2598,6 @@ def main():
     enable_daily_follow = parse_bool_env("SMZDM_DAILY_FOLLOW", default=True)
     allow_crowd_silver_5 = parse_bool_env("SMZDM_CROWD_SILVER_5", default=True)
     crowd_keyword = (os.getenv("SMZDM_CROWD_KEYWORD") or "").strip()
-    comment_texts = parse_comment_texts()
     state_store = SmzdmStateStore(os.getenv("SMZDM_STATE_FILE", ""))
 
     results = []
@@ -2685,7 +2615,6 @@ def main():
                 enable_daily_follow=enable_daily_follow,
                 allow_crowd_silver_5=allow_crowd_silver_5,
                 crowd_keyword=crowd_keyword,
-                comment_texts=comment_texts,
                 state_store=state_store,
             ).run()
         except Exception as exc:

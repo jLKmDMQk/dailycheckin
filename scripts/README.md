@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `0 5 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY` / `V2EX_RETRY` / `V2EX_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `0 5 0 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到与全套任务 | `0 5 0 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_DAILY_FOLLOW` / `SMZDM_CROWD_SILVER_5` / `SMZDM_CROWD_KEYWORD` / `SMZDM_COMMENT` / `SMZDM_STATE_FILE` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到与全套任务 | `0 5 0 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_DAILY_FOLLOW` / `SMZDM_CROWD_SILVER_5` / `SMZDM_CROWD_KEYWORD` / `SMZDM_STATE_FILE` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日登录领积分（Discuz `daylogin`） | `0 5 0 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `0 5 0 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `0 5 0 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
@@ -154,13 +154,12 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
   - `extra`：检查并领取连签额外奖励（`extra_reward`）
   - `vip`：查询昵称、值会员等级、当前经验（自动对比并显示变化量）与到期时间
   - `lottery`：APP 原生任务抽奖（`POST /task/lottery`，无活动或无次数自动提示）
-  - `daily`：每日任务（浏览文章、点赞/点值、收藏、关注用户/栏目/品牌/兴趣、分享、幸运屋任务、站外浏览/打开第三方 App/推送/签到小组件事件上报、可选评论，以及限时累计阶段奖励）；**点赞/点值、收藏、关注、评论均在完成后自动取消或删除恢复**；遇到验证码 `110202` 提示到 APP 手动领取（不绕过验证码，连续触发 2 次后自动停止）
+  - `daily`：每日任务（浏览文章、点赞/点值、收藏、关注用户/栏目/品牌/兴趣、分享、幸运屋任务、站外浏览/打开第三方 App/推送/签到小组件事件上报，以及限时累计阶段奖励）；**点赞/点值、收藏、关注均在完成后自动取消或恢复**；遇到验证码 `110202` 提示到 APP 手动领取（不绕过验证码，连续触发 2 次后自动停止）
   - `testing`：全民众测任务（浏览、点赞/点值、收藏、分享，点赞与收藏完成后自动取消）+ 能量值与过期时间查询（遇 WAF/风控自动跳过）
   - `crowd`：幸运屋免费抽奖（独立模块严格仅参与 `0` 碎银免费项，绝不扣碎银）
 - **`SMZDM_DAILY_FOLLOW`**（可选）：是否在 `daily` 中执行关注任务，默认 `true`。
 - **`SMZDM_CROWD_SILVER_5`**（可选）：当 `daily` 遇到 `guide.crowd` 幸运屋任务且无 `0` 碎银免费档时，是否允许参与不超过 `5` 碎银的幸运屋以完成任务，默认 `true`（设为 `false` 仅允许免费档）。
 - **`SMZDM_CROWD_KEYWORD`**（可选）：`guide.crowd` 参与 `≤ 5` 碎银幸运屋时优先匹配的标题关键词。
-- **`SMZDM_COMMENT`**（可选）：开启评论任务（`interactive.comment`）所需的自定义文案，单条需大于 10 字，多条可用换行或 `|` 分隔；脚本发评停留后会自动删除评论（未配置时跳过评论任务，避免统一硬编码文案触发灌水风控）。
 - **`SMZDM_STATE_FILE`**（可选）：用于展示每日经验/碎银/金币增量的本地快照路径（仅记录账号哈希指纹与数值，不保存 Cookie 或凭据，权限 `0600`），默认同目录 `.ql_smzdm_state.json`；设为 `off` / `none` 可关闭。
 - **`SMZDM_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`SMZDM_NOTIFY_TITLE`**（可选）：通知标题，默认为 `什么值得买每日签到`。

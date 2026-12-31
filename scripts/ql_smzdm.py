@@ -20,16 +20,22 @@ cron: 0 5 0 * * *
 4. SMZDM_TASKS (可选)
    - 逗号分隔启用任务列表, 默认全部启用: checkin,extra,vip,lottery,daily,testing,crowd
    - checkin: 每日签到与奖励查询 | extra: 连签额外奖励 | vip: 账号与会员信息(含经验变化)
-   - lottery: APP 原生任务抽奖 (/task/lottery) | daily: 每日低风险任务(浏览 + 可逆关注 + 阶段领奖)
-   - testing: 全民众测低风险浏览任务与能量值查询 | crowd: 幸运屋 0 碎银免费抽奖
+   - lottery: APP 原生任务抽奖 (/task/lottery) | daily: 每日任务(浏览/点赞/收藏/关注/分享/幸运屋/事件上报/可选评论 + 阶段领奖, 点赞关注收藏评论做完自动取消/删除)
+   - testing: 全民众测任务(浏览/点赞/收藏/分享, 点赞收藏做完自动取消)与能量值查询 | crowd: 幸运屋 0 碎银免费抽奖
 5. SMZDM_DAILY_FOLLOW (可选)
-   - 是否在 daily 中执行可逆关注任务(关注用户/栏目/品牌/兴趣并在完成后恢复原状态), 默认 true
-6. SMZDM_STATE_FILE (可选)
+   - 是否在 daily 中执行关注任务(用户/栏目/品牌/兴趣, 完成后自动取关或恢复原状态), 默认 true
+6. SMZDM_CROWD_SILVER_5 (可选)
+   - daily 遇到幸运屋任务且无免费档时, 是否允许参与不超过 5 碎银的幸运屋以完成任务, 默认 true (独立 crowd 模块仍严格仅参与 0 碎银免费档)
+7. SMZDM_CROWD_KEYWORD (可选)
+   - 幸运屋 5 碎银抽奖优先匹配的标题关键词
+8. SMZDM_COMMENT (可选)
+   - 评论任务文案(单条需大于 10 字, 多条用换行或 | 分隔), 配置后执行发评并在停留后自动删除评论
+9. SMZDM_STATE_FILE (可选)
    - 经验/资产变化对比用的本地快照路径 (仅存账号哈希指纹与数值, 不存 Cookie/凭据, 权限 0600)
    - 默认保存在脚本同目录 .ql_smzdm_state.json; 设为 off / none 可关闭本地快照
-7. SMZDM_RETRY (可选)
+10. SMZDM_RETRY (可选)
    - 网络异常或 429/5xx 时的自动重试次数, 默认 3 次 (指数退避 2s/4s/8s, 设为 0 关闭重试)
-8. SMZDM_NOTIFY_TITLE (可选)
+11. SMZDM_NOTIFY_TITLE (可选)
    - 推送通知标题, 默认为「什么值得买每日签到」
 """
 
@@ -451,19 +457,35 @@ class SmzdmCheckIn:
     TASK_LOTTERY_URL = "https://user-api.smzdm.com/task/lottery"
 
     # Daily tasks & rewards
+    LIST_DATA_URL = "https://app-api.smzdm.com/common/list_data"
     TASK_LIST_URL = "https://user-api.smzdm.com/task/list_v2"
     TASK_VIEW_SYNC_URL = "https://user-api.smzdm.com/task/event_view_article_sync"
     TASK_RECEIVE_URL = "https://user-api.smzdm.com/task/activity_task_receive"
     ACTIVITY_RECEIVE_URL = "https://user-api.smzdm.com/task/activity_receive"
+    RATING_ACTION_URL = "https://user-api.smzdm.com/rating/{method}"
+    FAVORITE_ACTION_URL = "https://user-api.smzdm.com/favorites/{method}"
+    SHARE_COMPLETE_URL = "https://user-api.smzdm.com/share/complete_share_rule"
+    SHARE_DAILY_REWARD_URL = "https://user-api.smzdm.com/share/daily_reward"
+    SHARE_CALLBACK_URL = "https://user-api.smzdm.com/share/callback"
+    COMMENT_SUBMIT_URL = "https://comment-api.smzdm.com/comments/submit"
+    COMMENT_DELETE_URL = "https://comment-api.smzdm.com/comments/delete_comment"
     ARTICLE_DETAIL_URL = "https://article-api.smzdm.com/article_detail/{article_id}"
     ARTICLE_RANKING_URL = "https://article-api.smzdm.com/ranking_list/article_and_biji"
+    TAG_ARTICLES_URL = "https://article-api.smzdm.com/shaiwu/shaiwu_juhe_new"
     HAOJIA_DETAIL_URL = "https://haojia-api.smzdm.com/detail/{article_id}"
     DINGYUE_RECOMMEND_URL = "https://dingyue-api.smzdm.com/dy/user/dingyue/tuijian_search"
     DINGYUE_LEGACY_SEARCH_URL = "https://dingyue-api.smzdm.com/tuijian/search_result"
     DINGYUE_ACTION_URL = "https://dingyue-api.smzdm.com/dingyue/{action}"
+    DINGYUE_USER_ACTION_URL = "https://dingyue-api.smzdm.com/dy/util/api/user_action"
     DINGYUE_STATUS_URL = "https://dingyue-api.smzdm.com/dingyue/follow_status"
     BRAND_BASIC_URL = "https://brand-api.smzdm.com/brand/brand_basic"
     INTEREST_LIST_URL = "https://interest-api.smzdm.com/interest_square/index_v6"
+    EVENT_REPORT_URLS = (
+        ("interactive.view.zhanwai", "https://user-api.smzdm.com/task/event_view_zhanwai"),
+        ("interactive.open_third_party_app", "https://user-api.smzdm.com/task/event_view_third_party_app"),
+        ("guide.open_app_push", "https://user-api.smzdm.com/task/open_app_push"),
+        ("guide.create_app_checkin_shortcut", "https://user-api.smzdm.com/task/create_app_checkin_shortcut"),
+    )
 
     # Public testing (全民众测)
     TESTING_ORIGIN = "https://test.m.smzdm.com"
@@ -473,10 +495,11 @@ class SmzdmCheckIn:
     TESTING_ENERGY_WEB_URL = "https://test.m.smzdm.com/win_coupon/user_data"
     TESTING_ENERGY_APP_URL = "https://test-api.smzdm.com/win_coupon/energy_list"
 
-    # Free crowd lottery (幸运屋 0 碎银)
+    # Crowd lottery (幸运屋)
     CROWD_LIST_URL = "https://zhiyou.smzdm.com/user/crowd/"
     CROWD_PARTICIPATE_URL = "https://zhiyou.m.smzdm.com/user/crowd/ajax_participate"
     MAX_FREE_CROWD_ENTRIES = 5
+    MAX_CONSECUTIVE_CAPTCHAS = 2
 
     DEFAULT_TASKS = ("checkin", "extra", "vip", "lottery", "daily", "testing", "crowd")
     SUCCESS_CODES = (None, 0, "0")
@@ -503,6 +526,9 @@ class SmzdmCheckIn:
         max_retries=DEFAULT_RETRIES,
         *,
         enable_daily_follow=True,
+        allow_crowd_silver_5=True,
+        crowd_keyword="",
+        comment_texts=None,
         state_store=None,
     ):
         self.raw_cookie = self.sanitize_cookie(cookie)
@@ -515,6 +541,9 @@ class SmzdmCheckIn:
         self.enabled_tasks = set(enabled_tasks) if enabled_tasks is not None else set(self.DEFAULT_TASKS)
         self.max_retries = max(0, int(max_retries))
         self.enable_daily_follow = bool(enable_daily_follow)
+        self.allow_crowd_silver_5 = bool(allow_crowd_silver_5)
+        self.crowd_keyword = (crowd_keyword or "").strip()
+        self.comment_texts = [t.strip() for t in (comment_texts or []) if len(t.strip()) > 10]
         self.state_store = (
             state_store
             if state_store is not None
@@ -1241,6 +1270,26 @@ class SmzdmCheckIn:
             pass
         return {}
 
+    @staticmethod
+    def _normalize_article_rows(rows, count=20):
+        targets = []
+        for item in rows or []:
+            if not isinstance(item, dict):
+                continue
+            art_id = str(item.get("article_hash_id") or item.get("article_id") or "").strip()
+            ch_id = str(item.get("article_channel_id") or item.get("channel_id") or "1").strip()
+            if art_id and art_id != "0":
+                targets.append(
+                    {
+                        "article_id": art_id,
+                        "channel_id": ch_id,
+                        "is_haojia": bool(item.get("article_price")),
+                    }
+                )
+            if len(targets) >= count:
+                break
+        return targets
+
     def _fetch_ranking_articles(self, count=1):
         try:
             body = self._get_app_json(
@@ -1250,21 +1299,85 @@ class SmzdmCheckIn:
             if not self._is_success(body):
                 return []
             rows = body.get("data", {}).get("rows") if isinstance(body.get("data"), dict) else []
-            if not isinstance(rows, list):
-                return []
-            targets = []
-            for item in rows:
-                if not isinstance(item, dict):
-                    continue
-                art_id = str(item.get("article_hash_id") or item.get("article_id") or "").strip()
-                ch_id = str(item.get("article_channel_id") or item.get("channel_id") or "1").strip()
-                if art_id and art_id != "0":
-                    targets.append((art_id, ch_id))
-                if len(targets) >= count:
-                    break
-            return targets
+            return self._normalize_article_rows(rows, count=count)
         except Exception:
             return []
+
+    def _fetch_lanmu_articles(self, lanmu_id, count=20):
+        try:
+            cfg = self._get_app_json(
+                self.CONFIG_DATA_URL,
+                {"id": lanmu_id, "type": "lanmu", "calendar_time": "", "token": self.sess},
+            )
+            if not self._is_success(cfg) or not isinstance(cfg.get("data"), dict):
+                return []
+            cdata = cfg["data"]
+            if not cdata.get("keyword_id"):
+                return []
+            tabs = cdata.get("tab") if isinstance(cdata.get("tab"), list) else []
+            tab_params = tabs[0].get("params", "") if tabs and isinstance(tabs[0], dict) else ""
+            body = self._get_app_json(
+                self.LIST_DATA_URL,
+                {"params": cdata.get("params", ""), "tab_params": tab_params, "page": 1, "limit": 20},
+            )
+            if not self._is_success(body):
+                return []
+            rows = body.get("data", {}).get("rows") if isinstance(body.get("data"), dict) else []
+            return self._normalize_article_rows(rows, count=count)
+        except Exception:
+            return []
+
+    def _fetch_tag_articles(self, tag_id, count=20):
+        try:
+            body = self._get_app_json(
+                self.TAG_ARTICLES_URL,
+                {"page": 1, "size": 20, "tag_id": tag_id, "tab_id": "0", "middle_page": ""},
+            )
+            if not self._is_success(body):
+                return []
+            rows = body.get("data", {}).get("rows") if isinstance(body.get("data"), dict) else []
+            return self._normalize_article_rows(rows, count=count)
+        except Exception:
+            return []
+
+    def _resolve_interactive_article(self, task):
+        """Resolve an article dict {article_id, channel_id, is_haojia} for rating/favorite tasks."""
+        redirect = task.get("task_redirect_url") if isinstance(task.get("task_redirect_url"), dict) else {}
+        link_type = str(redirect.get("link_type") or "").strip()
+        link_val = str(redirect.get("link_val") or "").strip()
+        desc = str(task.get("task_description") or "")
+
+        if link_type == "lanmu" and link_val and link_val != "0":
+            articles = self._fetch_lanmu_articles(link_val, count=20)
+            return random.choice(articles) if articles else None
+        if link_type == "tag" and link_val and link_val != "0":
+            articles = self._fetch_tag_articles(link_val, count=20)
+            return random.choice(articles) if articles else None
+
+        explicit_id = str(task.get("article_id") or "").strip()
+        if explicit_id == "0":
+            explicit_id = ""
+        if not explicit_id and link_val and link_val != "0":
+            explicit_id = link_val
+
+        if "任意" in desc or not explicit_id:
+            articles = self._fetch_ranking_articles(count=20)
+            return random.choice(articles) if articles else None
+
+        channel_id = str(task.get("channel_id") or "").strip()
+        if channel_id == "0":
+            channel_id = ""
+        hashcode = str(redirect.get("hashcode") or "")
+        scheme_url = str(redirect.get("scheme_url") or "")
+        is_haojia = "detail_haojia" in scheme_url.lower() or link_type == "haojia"
+        detail = self._fetch_article_detail(explicit_id, hashcode=hashcode, is_haojia=is_haojia)
+        if not channel_id:
+            channel_id = str(detail.get("channel_id") or detail.get("article_channel_id") or "").strip()
+        if not channel_id and redirect.get("link"):
+            channel_id = self._extract_channel_id_from_smzdm_url(redirect.get("link"))
+        if detail.get("article_price"):
+            is_haojia = True
+        return {"article_id": explicit_id, "channel_id": channel_id or "1", "is_haojia": is_haojia}
 
     def _extract_channel_id_from_smzdm_url(self, link_url):
         parsed = urlparse(str(link_url or "").strip())
@@ -1323,7 +1436,8 @@ class SmzdmCheckIn:
             targets = [(raw_article_id, channel_id)] * remaining
             opened_already = should_open
         else:
-            targets = self._fetch_ranking_articles(remaining)
+            ranked = self._fetch_ranking_articles(remaining)
+            targets = [(item["article_id"], item["channel_id"]) for item in ranked]
             opened_already = False
 
         if not targets:
@@ -1373,13 +1487,34 @@ class SmzdmCheckIn:
             fields.update({"keyword_id": str(target_id), "keyword": str(target_name)})
         try:
             body = self._post_app_json(self.DINGYUE_ACTION_URL.format(action=action), fields)
-            return self._is_success(body)
+            if self._is_success(body):
+                return True
         except Exception:
-            return False
+            pass
+
+        # 品牌关注兼容旧桥接接口兜底
+        if target_type == "brand":
+            try:
+                bridge_action = "dingyue_lanmu_add" if action == "create" else "dingyue_lanmu_del"
+                body = self._post_app_json(
+                    self.DINGYUE_USER_ACTION_URL,
+                    {
+                        "action": bridge_action,
+                        "params": json.dumps(
+                            {"keyword": str(target_id), "keyword_id": str(target_id), "type": "brand"}
+                        ),
+                        "refer": "",
+                        "touchstone_event": "",
+                    },
+                )
+                return self._is_success(body)
+            except Exception:
+                return False
+        return False
 
     def _toggle_follow_reversible(self, target_id, target_name, target_type, initially_followed):
-        """Follow then restore original state so account subscriptions stay intact."""
-        if initially_followed:
+        """Perform follow task and always cancel or restore original state afterwards."""
+        if initially_followed is True:
             if not self._update_follow_state(target_id, target_name, target_type, "destroy"):
                 return False
             self._sleep_jitter(2.0, 4.0)
@@ -1388,6 +1523,11 @@ class SmzdmCheckIn:
                 self._sleep(2)
                 restored = self._update_follow_state(target_id, target_name, target_type, "create")
             return restored
+
+        # 原状态未知时先预取关一次再关注，结束时统一取消关注
+        if initially_followed is None:
+            self._update_follow_state(target_id, target_name, target_type, "destroy")
+            self._sleep_jitter(1.5, 3.0)
 
         if not self._update_follow_state(target_id, target_name, target_type, "create"):
             return False
@@ -1502,8 +1642,6 @@ class SmzdmCheckIn:
             return False
         if init_followed is None:
             init_followed = self._query_follow_state(tag_name, "tag")
-        if init_followed is None:
-            return False
         return self._toggle_follow_reversible(tag_id, tag_name, "tag", init_followed)
 
     def _follow_brand_task(self, link_val, link_title):
@@ -1523,8 +1661,6 @@ class SmzdmCheckIn:
         )
         if init_followed is None:
             init_followed = self._query_follow_state(brand_name, "brand")
-        if init_followed is None:
-            return False
         return self._toggle_follow_reversible(brand_id, brand_name, "brand", init_followed)
 
     def _follow_interest_task(self, remaining):
@@ -1540,13 +1676,13 @@ class SmzdmCheckIn:
             iid = str(item.get("keyword_id") or "").strip()
             iname = str(item.get("keyword") or "").strip()
             itype = str(item.get("type") or "tag").strip()
+            if not iid or not iname:
+                return False
             init_followed = (
                 str(item.get("is_follow")) == "1"
                 if item.get("is_follow") is not None
                 else self._query_follow_state(iname, itype)
             )
-            if not iid or not iname or init_followed is None:
-                return False
             if not self._toggle_follow_reversible(iid, iname, itype, init_followed):
                 return False
             if idx + 1 < len(candidates):
@@ -1620,6 +1756,288 @@ class SmzdmCheckIn:
             return False, "需人机验证", True
         return False, self._strip_tags(body.get("error_msg") or f"code={body.get('error_code')}"), False
 
+    def _rating_request(self, method, article_id, channel_id, wtype=None):
+        fields = {
+            "touchstone_event": "",
+            "token": self.sess,
+            "id": str(article_id),
+            "channel_id": str(channel_id),
+        }
+        if wtype is not None:
+            fields["wtype"] = wtype
+        try:
+            body = self._post_app_json(self.RATING_ACTION_URL.format(method=method), fields)
+            return self._is_success(body)
+        except Exception:
+            return False
+
+    def _execute_rating_task(self, task):
+        """Like/worth an article and always cancel it immediately afterwards."""
+        article = self._resolve_interactive_article(task)
+        if not article:
+            return False
+        art_id = article["article_id"]
+        ch_id = article["channel_id"]
+        is_haojia = article["is_haojia"]
+        remaining = max(
+            self._parse_int(task.get("task_even_num"), 1) - self._parse_int(task.get("task_finished_num"), 0),
+            1,
+        )
+
+        if is_haojia:
+            self._rating_request("worth_cancel", art_id, ch_id, wtype=3)
+            self._sleep_jitter(1.5, 3.0)
+            ok = True
+            for idx in range(remaining):
+                created = self._rating_request("worth_create", art_id, ch_id, wtype=1)
+                if not created:
+                    ok = False
+                try:
+                    self._sleep_jitter(2.0, 4.0)
+                finally:
+                    self._rating_request("worth_cancel", art_id, ch_id, wtype=3)
+                if not ok:
+                    return False
+                if idx + 1 < remaining:
+                    self._sleep_jitter(1.5, 3.0)
+            return True
+
+        self._rating_request("like_cancel", art_id, ch_id)
+        self._sleep_jitter(1.5, 3.0)
+        ok = True
+        for idx in range(remaining):
+            created = self._rating_request("like_create", art_id, ch_id)
+            if not created:
+                ok = False
+            try:
+                self._sleep_jitter(2.0, 4.0)
+            finally:
+                self._rating_request("like_cancel", art_id, ch_id)
+            if not ok:
+                return False
+            if idx + 1 < remaining:
+                self._sleep_jitter(1.5, 3.0)
+        return True
+
+    def _favorite_request(self, method, article_id, channel_id):
+        fields = {
+            "touchstone_event": "",
+            "token": self.sess,
+            "id": str(article_id),
+            "channel_id": str(channel_id),
+        }
+        if method == "create":
+            fields["sub_channel_id"] = "2"
+        try:
+            body = self._post_app_json(self.FAVORITE_ACTION_URL.format(method=method), fields)
+            return self._is_success(body)
+        except Exception:
+            return False
+
+    def _execute_favorite_task(self, task):
+        """Favorite an article and always unfavorite it immediately afterwards."""
+        article = self._resolve_interactive_article(task)
+        if not article:
+            return False
+        art_id = article["article_id"]
+        ch_id = article["channel_id"]
+        remaining = max(
+            self._parse_int(task.get("task_even_num"), 1) - self._parse_int(task.get("task_finished_num"), 0),
+            1,
+        )
+
+        self._favorite_request("destroy", art_id, ch_id)
+        self._sleep_jitter(1.5, 3.0)
+        for idx in range(remaining):
+            if not self._favorite_request("create", art_id, ch_id):
+                self._favorite_request("destroy", art_id, ch_id)
+                return False
+            try:
+                self._sleep_jitter(2.0, 4.0)
+            finally:
+                if not self._favorite_request("destroy", art_id, ch_id):
+                    self._sleep(2)
+                    self._favorite_request("destroy", art_id, ch_id)
+            if idx + 1 < remaining:
+                self._sleep_jitter(1.5, 3.0)
+        return True
+
+    def _execute_share_task(self, task):
+        """Execute share task via complete_share_rule, daily_reward, and callback."""
+        redirect = task.get("task_redirect_url") if isinstance(task.get("task_redirect_url"), dict) else {}
+        remaining = max(
+            self._parse_int(task.get("task_even_num"), 1) - self._parse_int(task.get("task_finished_num"), 0),
+            1,
+        )
+        raw_article_id = str(task.get("article_id") or "").strip()
+        if raw_article_id and raw_article_id != "0":
+            ch_id = str(task.get("channel_id") or "1").strip() or "1"
+            targets = [{"article_id": raw_article_id, "channel_id": ch_id, "is_haojia": False}] * remaining
+        else:
+            targets = self._fetch_ranking_articles(remaining)
+        if not targets:
+            return False
+
+        link_type = str(redirect.get("link_type") or "").strip()
+        scheme_url = str(redirect.get("scheme_url") or "")
+        hashcode = str(redirect.get("hashcode") or "")
+        is_haojia = "detail_haojia" in scheme_url.lower()
+
+        for idx, art in enumerate(targets):
+            art_id = art["article_id"]
+            ch_id = art["channel_id"]
+            if link_type != "other":
+                self._fetch_article_detail(art_id, hashcode=hashcode, is_haojia=is_haojia or art["is_haojia"])
+                self._sleep_jitter(2.0, 4.0)
+            try:
+                done_body = self._post_app_json(
+                    self.SHARE_COMPLETE_URL,
+                    {"token": self.sess, "article_id": art_id, "channel_id": ch_id, "tag_name": "gerenzhongxin"},
+                )
+                self._post_app_json(self.SHARE_DAILY_REWARD_URL, {"token": self.sess, "channel_id": ch_id})
+                self._post_app_json(
+                    self.SHARE_CALLBACK_URL,
+                    {"token": self.sess, "article_id": art_id, "channel_id": ch_id, "touchstone_event": ""},
+                )
+            except Exception:
+                return False
+            if not self._is_success(done_body):
+                return False
+            if idx + 1 < len(targets):
+                self._sleep_jitter(2.0, 4.0)
+        return True
+
+    def _delete_comment(self, comment_id):
+        if not comment_id:
+            return False
+        try:
+            body = self._post_app_json(self.COMMENT_DELETE_URL, {"comment_id": str(comment_id)})
+            return self._is_success(body)
+        except Exception:
+            return False
+
+    def _execute_comment_task(self):
+        """Post one comment from SMZDM_COMMENT and always delete it afterwards."""
+        if not self.comment_texts:
+            return "skip"
+        articles = self._fetch_ranking_articles(count=20)
+        if not articles:
+            return "fail"
+        art = random.choice(articles)
+        art_id = art["article_id"]
+        ch_id = art["channel_id"]
+        content = random.choice(self.comment_texts)
+
+        self._fetch_article_detail(art_id, is_haojia=art["is_haojia"])
+        self._sleep_jitter(2.0, 4.0)
+        try:
+            submit_body = self._post_app_json(
+                self.COMMENT_SUBMIT_URL,
+                {
+                    "touchstone_event": "",
+                    "reply_from": 3,
+                    "smiles": 0,
+                    "atta": 0,
+                    "parentid": 0,
+                    "token": self.sess,
+                    "article_id": art_id,
+                    "channel_id": ch_id,
+                    "content": content,
+                },
+            )
+        except Exception:
+            return "fail"
+        if not self._is_success(submit_body):
+            return "fail"
+
+        cdata = submit_body.get("data") if isinstance(submit_body.get("data"), dict) else {}
+        comment_id = str(cdata.get("comment_ID") or cdata.get("comment_id") or "").strip()
+        try:
+            self._sleep_jitter(15.0, 22.0)
+        finally:
+            if comment_id and not self._delete_comment(comment_id):
+                self._sleep_jitter(8.0, 12.0)
+                self._delete_comment(comment_id)
+        return "done"
+
+    def _execute_event_report_task(self, event_type, task):
+        url = dict(self.EVENT_REPORT_URLS).get(event_type)
+        task_id = str(task.get("task_id") or "").strip()
+        if not url or not task_id:
+            return False
+        try:
+            body = self._post_app_json(url, {"task_id": task_id})
+            return self._is_success(body)
+        except Exception:
+            return False
+
+    def _execute_crowd_task(self):
+        """Enter a 0-silver crowd lottery first, or <= 5-silver when allow_crowd_silver_5 is enabled."""
+        try:
+            resp = self._request("GET", self.CROWD_LIST_URL, headers=self._web_headers())
+        except Exception:
+            return "fail"
+        if resp.status_code != 200:
+            return "fail"
+
+        all_options = self.parse_crowd_options(resp.text)
+        free_options = [opt for opt in all_options if opt["silver_cost"] == 0]
+        if free_options:
+            chosen = random.choice(free_options)
+        elif self.allow_crowd_silver_5:
+            low_cost = [opt for opt in all_options if 0 < opt["silver_cost"] <= 5]
+            if not low_cost:
+                return "skip"
+            matched = [opt for opt in low_cost if self.crowd_keyword and self.crowd_keyword in opt["title"]]
+            pool = matched or low_cost
+            min_cost = min(opt["silver_cost"] for opt in pool)
+            chosen = random.choice([opt for opt in pool if opt["silver_cost"] == min_cost])
+        else:
+            return "skip"
+
+        self._sleep_jitter(2.0, 4.0)
+        ok, _ = self._participate_crowd(chosen["crowd_id"], chosen["title"])
+        return "done" if ok else "fail"
+
+    def _dispatch_daily_task(self, task):
+        """Dispatch one incomplete daily task. Returns 'done', 'fail', or 'skip'."""
+        event_type = str(task.get("task_event_type") or "").strip()
+        redirect = task.get("task_redirect_url") if isinstance(task.get("task_redirect_url"), dict) else {}
+        link_type = str(redirect.get("link_type") or "").strip()
+        report_urls = dict(self.EVENT_REPORT_URLS)
+
+        outcome = "skip"
+        if event_type == "interactive.view.article" or (
+            not event_type and link_type in self.SAFE_ARTICLE_LINK_TYPES
+        ):
+            self._sleep_jitter(1.5, 3.0)
+            outcome = "done" if self._execute_article_view_task(task) else "fail"
+        elif event_type in self.FOLLOW_EVENT_TYPES or (
+            not event_type and link_type in ("guanzhu", "lanmu", "brand")
+        ):
+            if self.enable_daily_follow:
+                self._sleep_jitter(1.5, 3.0)
+                outcome = "done" if self._execute_follow_task(task) else "fail"
+        elif event_type == "interactive.rating":
+            self._sleep_jitter(1.5, 3.0)
+            outcome = "done" if self._execute_rating_task(task) else "fail"
+        elif event_type == "interactive.favorite":
+            self._sleep_jitter(1.5, 3.0)
+            outcome = "done" if self._execute_favorite_task(task) else "fail"
+        elif event_type == "interactive.share":
+            self._sleep_jitter(1.5, 3.0)
+            outcome = "done" if self._execute_share_task(task) else "fail"
+        elif event_type == "interactive.comment":
+            self._sleep_jitter(1.5, 3.0)
+            outcome = self._execute_comment_task()
+        elif event_type == "guide.crowd":
+            self._sleep_jitter(1.5, 3.0)
+            outcome = self._execute_crowd_task()
+        elif event_type in report_urls:
+            self._sleep_jitter(1.5, 3.0)
+            outcome = "done" if self._execute_event_report_task(event_type, task) else "fail"
+        return outcome
+
     def run_daily_tasks(self):
         try:
             list_body = self._post_app_json(self.TASK_LIST_URL)
@@ -1641,70 +2059,51 @@ class SmzdmCheckIn:
         already_done = 0
         skipped = 0
         failed = 0
-        captcha_hit = False
+        captcha_count = 0
+        consecutive_captchas = 0
         rewards = []
 
         for task in tasks:
             status = self._parse_int(task.get("task_status"), 0)
             task_id = str(task.get("task_id") or "").strip()
             task_name = str(task.get("task_name") or "未命名任务").strip()
-            event_type = str(task.get("task_event_type") or "").strip()
-            redirect = task.get("task_redirect_url") if isinstance(task.get("task_redirect_url"), dict) else {}
-            link_type = str(redirect.get("link_type") or "").strip()
 
             if status == 4:
                 already_done += 1
                 continue
 
             if status == 3:
-                if captcha_hit:
+                if consecutive_captchas >= self.MAX_CONSECUTIVE_CAPTCHAS:
                     skipped += 1
                     continue
                 self._sleep_jitter(1.5, 3.0)
                 ok, rmsg, hit_cap = self._claim_daily_task_reward(task_id)
                 if hit_cap:
-                    captcha_hit = True
+                    captcha_count += 1
+                    consecutive_captchas += 1
                     failed += 1
-                    print(f"[每日任务] {task_name}: 领奖触发验证码，停止后续领奖")
+                    print(f"[每日任务] {task_name}: 领奖触发验证码，请到 APP 手动领取")
                 elif ok:
+                    consecutive_captchas = 0
                     completed += 1
                     if rmsg:
                         rewards.append(rmsg)
                     print(f"[每日任务] 已领取「{task_name}」: {rmsg or '成功'}")
                 else:
+                    consecutive_captchas = 0
                     failed += 1
                     print(f"[每日任务] 领取「{task_name}」失败: {rmsg}")
                 continue
 
-            if status != 2:
+            if status != 2 or consecutive_captchas >= self.MAX_CONSECUTIVE_CAPTCHAS:
                 skipped += 1
                 continue
 
-            # 仅执行白名单内的低风险任务，跳过评论/发布/点赞/收藏/分享/付费幸运屋/设备行为
-            is_view = event_type == "interactive.view.article" or (
-                not event_type and link_type in self.SAFE_ARTICLE_LINK_TYPES
-            )
-            is_follow = event_type in self.FOLLOW_EVENT_TYPES or (
-                not event_type and link_type in ("guanzhu", "lanmu", "brand")
-            )
-
-            if is_view:
-                if captcha_hit:
-                    skipped += 1
-                    continue
-                self._sleep_jitter(1.5, 3.0)
-                done = self._execute_article_view_task(task)
-            elif is_follow:
-                if not self.enable_daily_follow or captcha_hit:
-                    skipped += 1
-                    continue
-                self._sleep_jitter(1.5, 3.0)
-                done = self._execute_follow_task(task)
-            else:
+            outcome = self._dispatch_daily_task(task)
+            if outcome == "skip":
                 skipped += 1
                 continue
-
-            if not done:
+            if outcome != "done":
                 failed += 1
                 print(f"[每日任务] 执行「{task_name}」失败")
                 continue
@@ -1712,21 +2111,24 @@ class SmzdmCheckIn:
             self._sleep_jitter(2.0, 4.0)
             ok, rmsg, hit_cap = self._claim_daily_task_reward(task_id)
             if hit_cap:
-                captcha_hit = True
+                captcha_count += 1
+                consecutive_captchas += 1
                 failed += 1
                 print(f"[每日任务] 「{task_name}」已完成，但领奖触发验证码，请到 APP 手动领取")
             elif ok:
+                consecutive_captchas = 0
                 completed += 1
                 if rmsg:
                     rewards.append(rmsg)
                 print(f"[每日任务] 完成「{task_name}」: {rmsg or '奖励已领取'}")
             else:
+                consecutive_captchas = 0
                 failed += 1
                 print(f"[每日任务] 「{task_name}」领奖失败: {rmsg}")
 
         # 复查并领取限时累计活动阶段奖励
         stage_claimed = 0
-        if not captcha_hit and (completed > 0 or initial_stages):
+        if consecutive_captchas < self.MAX_CONSECUTIVE_CAPTCHAS and (completed > 0 or initial_stages):
             try:
                 refreshed_body = self._post_app_json(self.TASK_LIST_URL) if completed > 0 else list_body
                 stages = self._extract_available_stage_rewards(refreshed_body)
@@ -1736,7 +2138,7 @@ class SmzdmCheckIn:
                 self._sleep_jitter(2.0, 4.0)
                 ok, rmsg, hit_cap = self._claim_stage_reward(act_id)
                 if hit_cap:
-                    captcha_hit = True
+                    captcha_count += 1
                     failed += 1
                     print(f"[每日任务] 阶段奖励「{act_name}」触发验证码")
                     break
@@ -1755,15 +2157,15 @@ class SmzdmCheckIn:
             reward_text = f" ({'；'.join(rewards[:4])})" if rewards else ""
             parts.append(f"完成 {total_done} 项{reward_text}")
         else:
-            parts.append("无待办低风险任务" if failed == 0 else f"失败 {failed} 项")
+            parts.append("无待办任务" if failed == 0 else f"失败 {failed} 项")
         if already_done > 0 and total_done == 0:
             parts.append(f"已完成 {already_done} 项")
         if skipped > 0:
             parts.append(f"跳过 {skipped} 项")
         if total_done > 0 and failed > 0:
             parts.append(f"失败 {failed} 项")
-        if captcha_hit:
-            parts.append("领奖触发验证码，请到 APP 手动领取")
+        if captcha_count > 0:
+            parts.append(f"{captcha_count} 项领奖触发验证码，请到 APP 手动领取")
         return "，".join(parts), total_done > 0
 
     # -----------------------------------------------------------------------
@@ -1852,6 +2254,28 @@ class SmzdmCheckIn:
             return None, msg, False
         return self._extract_testing_tasks(info_body.get("data")), "", False
 
+    def _dispatch_testing_task(self, task):
+        """Dispatch one incomplete testing task. Returns 'done', 'fail', or 'skip'."""
+        event_type = str(task.get("task_event_type") or "").strip()
+        redirect = task.get("task_redirect_url") if isinstance(task.get("task_redirect_url"), dict) else {}
+        link_type = str(redirect.get("link_type") or "").strip()
+
+        if event_type == "interactive.view.article" or (
+            not event_type and link_type in self.SAFE_ARTICLE_LINK_TYPES
+        ):
+            self._sleep_jitter(1.5, 3.0)
+            return "done" if self._execute_article_view_task(task) else "fail"
+        if event_type == "interactive.rating":
+            self._sleep_jitter(1.5, 3.0)
+            return "done" if self._execute_rating_task(task) else "fail"
+        if event_type == "interactive.favorite":
+            self._sleep_jitter(1.5, 3.0)
+            return "done" if self._execute_favorite_task(task) else "fail"
+        if event_type == "interactive.share":
+            self._sleep_jitter(1.5, 3.0)
+            return "done" if self._execute_share_task(task) else "fail"
+        return "skip"
+
     def run_testing_tasks(self):
         tasks, err_msg, no_activity = self._fetch_testing_activity_tasks()
         if err_msg:
@@ -1870,9 +2294,6 @@ class SmzdmCheckIn:
         for task in tasks or []:
             status = self._parse_int(task.get("task_status"), 0)
             task_id = str(task.get("task_id") or "").strip()
-            event_type = str(task.get("task_event_type") or "").strip()
-            redirect = task.get("task_redirect_url") if isinstance(task.get("task_redirect_url"), dict) else {}
-            link_type = str(redirect.get("link_type") or "").strip()
 
             if status == 4:
                 already_done += 1
@@ -1890,18 +2311,14 @@ class SmzdmCheckIn:
                 skipped += 1
                 continue
 
-            # 众测仅执行浏览任务，跳过点赞/收藏/申请众测等不可逆或高风险任务
-            is_view = event_type == "interactive.view.article" or (
-                not event_type and link_type in self.SAFE_ARTICLE_LINK_TYPES
-            )
-            if not is_view:
+            outcome = self._dispatch_testing_task(task)
+            if outcome == "skip":
                 skipped += 1
                 continue
-
-            self._sleep_jitter(1.5, 3.0)
-            if not self._execute_article_view_task(task):
+            if outcome != "done":
                 failed += 1
                 continue
+
             self._sleep_jitter(2.0, 4.0)
             if self._claim_testing_reward(task_id):
                 completed += 1
@@ -1942,11 +2359,11 @@ class SmzdmCheckIn:
         if no_activity:
             parts.append("当前无活动")
         elif completed > 0:
-            parts.append(f"浏览完成 {completed} 项")
+            parts.append(f"完成 {completed} 项")
         elif failed > 0:
             parts.append(f"失败 {failed} 项")
         else:
-            parts.append("无待办浏览任务")
+            parts.append("无待办任务")
             if already_done > 0:
                 parts.append(f"已完成 {already_done} 项")
         if skipped > 0:
@@ -1961,12 +2378,12 @@ class SmzdmCheckIn:
         return summary
 
     # -----------------------------------------------------------------------
-    # 0-silver free crowd lottery (幸运屋，严格仅参与 0 碎银免费项)
+    # Crowd lottery helpers (幸运屋)
     # -----------------------------------------------------------------------
 
     @classmethod
-    def parse_free_crowd_options(cls, page_html):
-        """Parse only options explicitly priced at 0 silver from crowd lottery HTML."""
+    def parse_crowd_options(cls, page_html):
+        """Parse crowd lottery options with explicit reduceNumber silver cost."""
         button_re = re.compile(
             r'<button\s+(?P<attrs>[^>]*data-crowd_id="\d+"[^>]*)>(?P<body>[\s\S]*?)</button>',
             re.IGNORECASE,
@@ -1980,17 +2397,45 @@ class SmzdmCheckIn:
             price_match = re.search(r'class="[^"]*reduceNumber[^"]*"[^>]*>\s*-?(\d+)\s*<', body, re.IGNORECASE)
             if not id_match or not price_match:
                 continue
-            cost = int(price_match.group(1))
-            if cost != 0:
-                continue
             cid = id_match.group(1)
             if cid in seen_ids:
                 continue
             seen_ids.add(cid)
             title_match = re.search(r'data-title="([^"]*)"', attrs, re.IGNORECASE)
             title = cls._strip_tags(title_match.group(1)) if title_match else ""
-            options.append({"crowd_id": cid, "title": title, "silver_cost": 0})
+            options.append({"crowd_id": cid, "title": title, "silver_cost": int(price_match.group(1))})
         return options
+
+    @classmethod
+    def parse_free_crowd_options(cls, page_html):
+        """Parse only options explicitly priced at 0 silver from crowd lottery HTML."""
+        return [opt for opt in cls.parse_crowd_options(page_html) if opt["silver_cost"] == 0]
+
+    def _participate_crowd(self, crowd_id, title=""):
+        referer = f"https://zhiyou.m.smzdm.com/user/crowd/p/{crowd_id}/"
+        try:
+            p_resp = self._request(
+                "POST",
+                self.CROWD_PARTICIPATE_URL,
+                headers=self._web_headers(referer=referer, origin="https://zhiyou.m.smzdm.com"),
+                data={
+                    "crowd_id": crowd_id,
+                    "sourcePage": referer,
+                    "client_type": "android",
+                    "sourceRoot": "个人中心",
+                    "sourceMode": "幸运屋抽奖",
+                    "price_id": 1,
+                },
+            )
+            if self._is_waf_response(p_resp) or p_resp.status_code != 200:
+                return False, ""
+            payload = self._parse_jsonp_or_json(p_resp.text)
+            if self._is_success(payload):
+                pdata = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+                return True, self._strip_tags(pdata.get("msg") or title or "已参与")
+            return False, self._strip_tags(payload.get("error_msg") or "")
+        except Exception:
+            return False, ""
 
     def run_free_crowd(self):
         try:
@@ -2017,33 +2462,10 @@ class SmzdmCheckIn:
         for idx, opt in enumerate(options[: self.MAX_FREE_CROWD_ENTRIES]):
             if idx > 0:
                 self._sleep_jitter(2.5, 5.0)
-            cid = opt["crowd_id"]
-            referer = f"https://zhiyou.m.smzdm.com/user/crowd/p/{cid}/"
-            try:
-                p_resp = self._request(
-                    "POST",
-                    self.CROWD_PARTICIPATE_URL,
-                    headers=self._web_headers(referer=referer, origin="https://zhiyou.m.smzdm.com"),
-                    data={
-                        "crowd_id": cid,
-                        "sourcePage": referer,
-                        "client_type": "android",
-                        "sourceRoot": "个人中心",
-                        "sourceMode": "幸运屋抽奖",
-                        "price_id": 1,
-                    },
-                )
-                if self._is_waf_response(p_resp) or p_resp.status_code != 200:
-                    failed += 1
-                    continue
-                payload = self._parse_jsonp_or_json(p_resp.text)
-                if self._is_success(payload):
-                    pdata = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-                    msg = self._strip_tags(pdata.get("msg") or opt["title"] or "已参与")
-                    entered.append(msg)
-                else:
-                    failed += 1
-            except Exception:
+            ok, msg = self._participate_crowd(opt["crowd_id"], opt["title"])
+            if ok:
+                entered.append(msg)
+            else:
                 failed += 1
 
         if entered:
@@ -2227,6 +2649,13 @@ def load_accounts():
     return accounts
 
 
+def parse_comment_texts():
+    raw = (os.getenv("SMZDM_COMMENT") or "").strip()
+    if not raw:
+        return []
+    return [item.strip() for item in re.split(r"[\n|]+", raw) if len(item.strip()) > 10]
+
+
 def main():
     accounts = load_accounts()
     if not accounts:
@@ -2236,6 +2665,9 @@ def main():
     enabled_tasks = parse_enabled_tasks()
     max_retries = parse_max_retries()
     enable_daily_follow = parse_bool_env("SMZDM_DAILY_FOLLOW", default=True)
+    allow_crowd_silver_5 = parse_bool_env("SMZDM_CROWD_SILVER_5", default=True)
+    crowd_keyword = (os.getenv("SMZDM_CROWD_KEYWORD") or "").strip()
+    comment_texts = parse_comment_texts()
     state_store = SmzdmStateStore(os.getenv("SMZDM_STATE_FILE", ""))
 
     results = []
@@ -2251,6 +2683,9 @@ def main():
                 enabled_tasks=enabled_tasks,
                 max_retries=max_retries,
                 enable_daily_follow=enable_daily_follow,
+                allow_crowd_silver_5=allow_crowd_silver_5,
+                crowd_keyword=crowd_keyword,
+                comment_texts=comment_texts,
                 state_store=state_store,
             ).run()
         except Exception as exc:

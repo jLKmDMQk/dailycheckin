@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | [`ql_v2ex.py`](./ql_v2ex.py) | V2EX 每日签到 | `0 5 8 * * *` | `V2EX_COOKIE`（必填）、`V2EX_PROXY` / `V2EX_RETRY` / `V2EX_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_iqiyi.py`](./ql_iqiyi.py) | 爱奇艺每日签到 | `0 5 0 * * *` | `IQIYI_COOKIE`（必填）、`IQIYI_PROXY` / `IQIYI_TASKS` / `IQIYI_RETRY` / `IQIYI_NOTIFY_TITLE`（可选） | `requests` |
-| [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到 | `0 5 0 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
+| [`ql_smzdm.py`](./ql_smzdm.py) | 什么值得买每日签到与低风险任务 | `0 5 0 * * *` | `SMZDM_COOKIE`（必填）、`SMZDM_PROXY` / `SMZDM_SK` / `SMZDM_TASKS` / `SMZDM_DAILY_FOLLOW` / `SMZDM_STATE_FILE` / `SMZDM_RETRY` / `SMZDM_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_enshan.py`](./ql_enshan.py) | 恩山无线论坛每日登录领积分（Discuz `daylogin`） | `0 5 0 * * *` | `ENSHAN_COOKIE`（必填）、`ENSHAN_PROXY` / `ENSHAN_RETRY` / `ENSHAN_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_tuhu.py`](./ql_tuhu.py) | 途虎养车每日签到 | `0 5 0 * * *` | `TUHU_TOKEN`（必填）、`TUHU_CHANNEL` / `TUHU_PROXY` / `TUHU_RETRY` / `TUHU_NOTIFY_TITLE`（可选） | `requests` |
 | [`ql_nga.py`](./ql_nga.py) | NGA 每日签到 | `0 5 0 * * *` | `NGA_COOKIE`（必填）、`NGA_TASKS` / `NGA_UA` / `NGA_PROXY` / `NGA_RETRY` / `NGA_NOTIFY_TITLE`（可选） | `requests` |
@@ -148,12 +148,17 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
     [{"cookie": "sess=...; ...", "proxy": "http://127.0.0.1:7890", "sk": ""}]
     ```
 - **`SMZDM_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
-- **`SMZDM_SK`**（可选）：自定义签到 `sk` 参数（不填使用内置默认值）。
-- **`SMZDM_TASKS`**（可选）：按需开启任务（逗号分隔），默认全部启用 `checkin,extra,vip,lottery`：
-  - `checkin`：APP 签名每日签到 + `all_reward` 奖励查询
+- **`SMZDM_SK`**（可选）：自定义签到 `sk` 参数（多账号可用换行或 `&` 分隔并与 `SMZDM_COOKIE` 顺序一致）。不填时自动按账号 `smzdm_id` 确定性派生固定设备串，通过内置纯 Python DES-ECB 算法生成专属 `sk`，并将 Cookie 的 `device_rid` 对齐为 `md5(device_id)`（零额外依赖）。
+- **`SMZDM_TASKS`**（可选）：按需开启任务（逗号分隔），默认全部启用 `checkin,extra,vip,lottery,daily,testing,crowd`：
+  - `checkin`：先渲染签到卡片再执行 APP 签名每日签到 + `all_reward` 奖励查询
   - `extra`：检查并领取连签额外奖励（`extra_reward`）
-  - `vip`：查询昵称、值会员等级、当前经验与到期时间
-  - `lottery`：APP 原生任务抽奖（`POST /task/lottery`，无可用次数自动提示）
+  - `vip`：查询昵称、值会员等级、当前经验（自动对比并显示变化量）与到期时间
+  - `lottery`：APP 原生任务抽奖（`POST /task/lottery`，无活动或无次数自动提示）
+  - `daily`：每日低风险任务（浏览文章 + 可逆关注用户/栏目/品牌/兴趣并在完成后恢复原状态 + 限时累计阶段奖励；自动跳过评论、发布、点赞、收藏、分享等高风控/不可逆任务，遇验证码 `110202` 立即停止并提示手动领取）
+  - `testing`：全民众测低风险浏览任务 + 能量值与过期时间查询（遇 WAF/风控自动跳过）
+  - `crowd`：幸运屋免费抽奖（严格仅参与页面明确标明消耗 `0` 碎银的免费项，绝不扣碎银）
+- **`SMZDM_DAILY_FOLLOW`**（可选）：是否在 `daily` 中执行可逆关注任务，默认 `true`（设为 `false` 可只保留浏览任务）。
+- **`SMZDM_STATE_FILE`**（可选）：用于展示每日经验/碎银/金币增量的本地快照路径（仅记录账号哈希指纹与数值，不保存 Cookie 或凭据，权限 `0600`），默认同目录 `.ql_smzdm_state.json`；设为 `off` / `none` 可关闭。
 - **`SMZDM_RETRY`**（可选）：网络中断 / 超时 / `429` / `5xx` 时的自动重试次数，默认 `3`（指数退避 `2s / 4s / 8s`，重试前自动重建连接池）。
 - **`SMZDM_NOTIFY_TITLE`**（可选）：通知标题，默认为 `什么值得买每日签到`。
 

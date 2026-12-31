@@ -18,10 +18,10 @@ cron: 0 5 0 * * *
    - 自定义签到 sk 参数 (支持多账号以换行或 & 分隔, 与 SMZDM_COOKIE 顺序一致)
    - 不填时自动按账号 smzdm_id 确定性派生固定设备串并通过纯 Python DES-ECB 生成 sk, 同时对齐 Cookie 的 device_rid
 4. SMZDM_TASKS (可选)
-   - 逗号分隔启用任务列表, 默认全部启用: checkin,extra,vip,lottery,daily,testing,crowd
+   - 逗号分隔启用任务列表, 默认启用: checkin,extra,vip,lottery,daily,crowd (可按需追加 testing)
    - checkin: 每日签到与奖励查询 | extra: 连签额外奖励 | vip: 账号与会员信息(含经验变化)
    - lottery: APP 原生任务抽奖 (/task/lottery) | daily: 每日任务(浏览/点赞/收藏/关注/分享/幸运屋/事件上报 + 阶段领奖, 点赞关注收藏做完自动取消)
-   - testing: 全民众测任务(浏览/点赞/收藏/分享, 点赞收藏做完自动取消)与能量值查询 | crowd: 幸运屋 0 碎银免费抽奖
+   - crowd: 幸运屋 0 碎银免费抽奖 | testing: 全民众测任务与能量值查询(默认关闭, 需手动在 SMZDM_TASKS 中追加)
 5. SMZDM_DAILY_FOLLOW (可选)
    - 是否在 daily 中执行关注任务(用户/栏目/品牌/兴趣, 完成后自动取关或恢复原状态), 默认 true
 6. SMZDM_CROWD_SILVER_5 (可选)
@@ -497,7 +497,7 @@ class SmzdmCheckIn:
     MAX_FREE_CROWD_ENTRIES = 5
     MAX_CONSECUTIVE_CAPTCHAS = 2
 
-    DEFAULT_TASKS = ("checkin", "extra", "vip", "lottery", "daily", "testing", "crowd")
+    DEFAULT_TASKS = ("checkin", "extra", "vip", "lottery", "daily", "crowd")
     SUCCESS_CODES = (None, 0, "0")
     AUTH_ERROR_CODES = ("11111", 11111)
     CAPTCHA_ERROR_CODES = ("110202", 110202)

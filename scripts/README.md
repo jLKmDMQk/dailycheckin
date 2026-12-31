@@ -149,14 +149,14 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
     ```
 - **`SMZDM_PROXY`**（可选）：全局默认代理（JSON 中单账号 `proxy` 优先）。
 - **`SMZDM_SK`**（可选）：自定义签到 `sk` 参数（多账号可用换行或 `&` 分隔并与 `SMZDM_COOKIE` 顺序一致）。不填时自动按账号 `smzdm_id` 确定性派生固定设备串，通过内置纯 Python DES-ECB 算法生成专属 `sk`，并将 Cookie 的 `device_rid` 对齐为 `md5(device_id)`（零额外依赖）。
-- **`SMZDM_TASKS`**（可选）：按需开启任务（逗号分隔），默认全部启用 `checkin,extra,vip,lottery,daily,testing,crowd`：
+- **`SMZDM_TASKS`**（可选）：按需开启任务（逗号分隔），默认启用 `checkin,extra,vip,lottery,daily,crowd`（可按需追加 `testing`）：
   - `checkin`：先渲染签到卡片再执行 APP 签名每日签到 + `all_reward` 奖励查询
   - `extra`：检查并领取连签额外奖励（`extra_reward`）
   - `vip`：查询昵称、值会员等级、当前经验（自动对比并显示变化量）与到期时间
   - `lottery`：APP 原生任务抽奖（`POST /task/lottery`，无活动或无次数自动提示）
   - `daily`：每日任务（浏览文章、点赞/点值、收藏、关注用户/栏目/品牌/兴趣、分享、幸运屋任务、站外浏览/打开第三方 App/推送/签到小组件事件上报，以及限时累计阶段奖励）；**点赞/点值、收藏、关注均在完成后自动取消或恢复**；遇到验证码 `110202` 提示到 APP 手动领取（不绕过验证码，连续触发 2 次后自动停止）
-  - `testing`：全民众测任务（浏览、点赞/点值、收藏、分享，点赞与收藏完成后自动取消）+ 能量值与过期时间查询（遇 WAF/风控自动跳过）
   - `crowd`：幸运屋免费抽奖（独立模块严格仅参与 `0` 碎银免费项，绝不扣碎银）
+  - `testing`：全民众测任务与能量值查询（**默认关闭**，有众测需求时可在 `SMZDM_TASKS` 中手动追加开启）
 - **`SMZDM_DAILY_FOLLOW`**（可选）：是否在 `daily` 中执行关注任务，默认 `true`。
 - **`SMZDM_CROWD_SILVER_5`**（可选）：当 `daily` 遇到 `guide.crowd` 幸运屋任务且无 `0` 碎银免费档时，是否允许参与不超过 `5` 碎银的幸运屋以完成任务，默认 `true`（设为 `false` 仅允许免费档）。
 - **`SMZDM_CROWD_KEYWORD`**（可选）：`guide.crowd` 参与 `≤ 5` 碎银幸运屋时优先匹配的标题关键词。

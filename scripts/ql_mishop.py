@@ -4,7 +4,8 @@ new Env('小米商城每日签到');
 cron: 0 5 0 * * *
 
 独立版小米商城每日签到脚本 (适用于青龙面板 / 本地定时任务)
-每日自动完成米金签到 (infinite/do -> infinite/done), 并展示基础奖励、阶段奖励及连签进度。
+每日自动动态获取当前生效的米金签到活动 ID / 任务 ID (personalHome -> venue/page -> venue/batch 兜底),
+完成米金签到 (infinite/do -> infinite/done), 并展示基础奖励、阶段奖励及连签进度。
 
 环境变量说明:
 1. MISHOP_COOKIE (必填, 同时兼容 MISHOP_COOKIES、MI_SHOP_COOKIE)
@@ -13,7 +14,7 @@ cron: 0 5 0 * * *
      [{"cookie": "serviceToken=...; userId=...", "userId": "...", "ua": "...", "dId": "...", "dModel": "..."}]
    - 格式 B (纯 Cookie 字符串): 包含 serviceToken 的完整 Cookie (多账号用换行或 & 分隔)
 2. MISHOP_ACT_ID / MISHOP_TASK_ID (可选)
-   - 活动换期时覆盖默认活动 ID / 任务 ID
+   - 默认自动动态获取当前生效的活动 ID / 任务 ID; 仅在需要手动强制覆盖时配置
 3. MISHOP_UA (可选)
    - 自定义 User-Agent (JSON 中单账号 ua 优先)
 4. MISHOP_PROXY (可选)
@@ -32,7 +33,7 @@ import re
 import sys
 import threading
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import requests
 import urllib3
@@ -166,10 +167,16 @@ def send_notification(title, content):
 
 class MiShopCheckIn:
     API_BASE = "https://shop-api.retail.mi.com"
+    PERSONAL_HOME_URL = f"{API_BASE}/mtop/mf/usercenter/personalHome"
+    VENUE_PAGE_URL = f"{API_BASE}/mtop/navi/venue/page"
+    VENUE_BATCH_URL = f"{API_BASE}/mtop/navi/venue/batch"
     DO_URL = f"{API_BASE}/mtop/mf/act/infinite/do"
     DONE_URL = f"{API_BASE}/mtop/mf/act/infinite/done"
-    DEFAULT_ACT_ID = "6706c0695404a23dfb5b2cab"
-    DEFAULT_TASK_ID = "6706c0695243011f230d465d"
+    DEFAULT_VENUE_PAGE_ID = "13880"
+    DEFAULT_VENUE_PDL = "mishop"
+    DEFAULT_VENUE_SIGN = "1a04e866dd9d421e5e16e21bb984b947"
+    DEFAULT_ACT_ID = "6b24dc71d1a5d73191eea646"
+    DEFAULT_TASK_ID = "6b24dc7187cc020e5e74b90b"
     TASK_TYPE = 110
     DEFAULT_UA = "MiShop/2604270937 CFNetwork/3860.200.71 Darwin/25.1.0"
     RETRY_STATUS_CODES = (429, 500, 502, 503, 504)
@@ -197,8 +204,10 @@ class MiShopCheckIn:
         self.ua = (ua or self.DEFAULT_UA).strip()
         self.d_id = (d_id or "").strip()
         self.d_model = (d_model or "").strip()
-        self.act_id = (act_id or self.DEFAULT_ACT_ID).strip()
-        self.task_id = (task_id or self.DEFAULT_TASK_ID).strip()
+        self.custom_act_id = (act_id or "").strip()
+        self.custom_task_id = (task_id or "").strip()
+        self.act_id = self.custom_act_id or self.DEFAULT_ACT_ID
+        self.task_id = self.custom_task_id or self.DEFAULT_TASK_ID
         self.proxy = (proxy or "").strip()
         self.name = (name or "").strip()
         self.max_retries = max(0, int(max_retries))
@@ -334,8 +343,252 @@ class MiShopCheckIn:
                 items.append(f"{prefix}+{val}")
         return "、".join(items)
 
-    def _call_mtop(self, url, payload_obj):
-        resp, err = self._request("POST", url, json=[{}, payload_obj])
+    @staticmethod
+    def _safe_int(value, default=None):
+        if value is None or isinstance(value, bool):
+            return default
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @classmethod
+    def _parse_venue_entry(cls, jump_url):
+        if not jump_url:
+            return None
+        text = str(jump_url).strip()
+        if not text:
+            return None
+
+        candidates = [text]
+        try:
+            qs = parse_qs(urlparse(text).query)
+        except ValueError:
+            qs = {}
+        for key in ("url", "jumpUrl", "target", "link"):
+            for val in qs.get(key) or []:
+                if val:
+                    candidates.append(val)
+
+        for raw in candidates:
+            for target in (raw, unquote(raw)):
+                try:
+                    target_qs = parse_qs(urlparse(target).query)
+                except ValueError:
+                    target_qs = {}
+                page_id = (target_qs.get("pageid") or target_qs.get("page_id") or [""])[0].strip()
+                sign = (target_qs.get("sign") or [""])[0].strip()
+                pdl = (target_qs.get("pdl") or [cls.DEFAULT_VENUE_PDL])[0].strip() or cls.DEFAULT_VENUE_PDL
+                if page_id and sign:
+                    return page_id, pdl, sign
+
+                m_pid = re.search(r"(?:^|[?&])page_?id=(\d+)", target)
+                m_sign = re.search(r"(?:^|[?&])sign=([0-9a-fA-F]+)", target)
+                if m_pid and m_sign:
+                    m_pdl = re.search(r"(?:^|[?&])pdl=([^&#]+)", target)
+                    pdl = m_pdl.group(1).strip() if m_pdl else cls.DEFAULT_VENUE_PDL
+                    return m_pid.group(1), pdl or cls.DEFAULT_VENUE_PDL, m_sign.group(1)
+        return None
+
+    @classmethod
+    def _extract_server_time_ms(cls, payload):
+        if isinstance(payload, dict):
+            attachments = payload.get("attachments")
+            if isinstance(attachments, dict):
+                ts = cls._safe_int(attachments.get("timestamp"))
+                if ts and ts > 0:
+                    return ts
+        return int(time.time() * 1000)
+
+    @classmethod
+    def _extract_floor_fallback_act_id(cls, floor):
+        if not isinstance(floor, dict):
+            return ""
+        floor_data = floor.get("data") if isinstance(floor.get("data"), dict) else {}
+        query_cfg = floor_data.get("query") if isinstance(floor_data.get("query"), dict) else {}
+        query_body = query_cfg.get("body") if isinstance(query_cfg.get("body"), dict) else {}
+        query_act_id = str(query_body.get("actId") or "").strip()
+        if query_act_id:
+            return query_act_id
+
+        for q in floor.get("query_list") or []:
+            if not isinstance(q, dict) or q.get("resolver") != "infinite-task":
+                continue
+            param_raw = q.get("parameter")
+            param_obj = None
+            if isinstance(param_raw, dict):
+                param_obj = param_raw
+            elif isinstance(param_raw, str) and param_raw.strip():
+                try:
+                    param_obj = json.loads(param_raw)
+                except ValueError:
+                    param_obj = None
+            if isinstance(param_obj, dict):
+                act_id = str(param_obj.get("actId") or "").strip()
+                if act_id:
+                    return act_id
+
+        # floor.data.actId 在活动换期时可能仍残留旧期 ID，仅作最后兜底
+        return str(floor_data.get("actId") or "").strip()
+
+    @classmethod
+    def _build_candidate(
+        cls,
+        *,
+        act_id,
+        task_id,
+        task_name,
+        start_time,
+        end_time,
+        server_time_ms,
+        from_task_floor,
+        can_do=True,
+    ):
+        act_id = str(act_id or "").strip()
+        task_id = str(task_id or "").strip()
+        if not act_id or not task_id:
+            return None
+        start_ms = cls._safe_int(start_time)
+        end_ms = cls._safe_int(end_time)
+        is_started = start_ms is None or start_ms <= 0 or server_time_ms >= start_ms
+        is_not_ended = end_ms is None or end_ms <= 0 or server_time_ms <= end_ms
+        return {
+            "act_id": act_id,
+            "task_id": task_id,
+            "task_name": str(task_name or "").strip(),
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "is_active": is_started and is_not_ended,
+            "can_do": can_do,
+            "from_task_floor": bool(from_task_floor),
+        }
+
+    @staticmethod
+    def _candidate_rank(cand):
+        return (
+            1 if cand["is_active"] else 0,
+            1 if cand["can_do"] is not False else 0,
+            1 if cand["from_task_floor"] else 0,
+            1 if "签到" in cand["task_name"] else 0,
+            cand["end_ms"] or 0,
+        )
+
+    @classmethod
+    def _extract_checkin_candidates_from_floors(cls, floors, server_time_ms):
+        if not isinstance(floors, list):
+            return []
+        candidates = []
+        for floor in floors:
+            if not isinstance(floor, dict):
+                continue
+            from_task_floor = str(floor.get("module_key") or "").strip() == "mi_task_floor"
+            floor_data = floor.get("data") if isinstance(floor.get("data"), dict) else {}
+            fallback_act_id = cls._extract_floor_fallback_act_id(floor)
+            task_list = floor_data.get("actIdList")
+            if not isinstance(task_list, list):
+                continue
+            for task in task_list:
+                if not isinstance(task, dict):
+                    continue
+                raw_type = task.get("type") if task.get("type") is not None else task.get("taskType")
+                if cls._safe_int(raw_type) != cls.TASK_TYPE:
+                    continue
+                cand = cls._build_candidate(
+                    act_id=task.get("actId") or fallback_act_id,
+                    task_id=task.get("id") or task.get("taskId"),
+                    task_name=task.get("taskName"),
+                    start_time=task.get("startTime"),
+                    end_time=task.get("endTime"),
+                    server_time_ms=server_time_ms,
+                    from_task_floor=from_task_floor,
+                )
+                if cand:
+                    candidates.append(cand)
+        return candidates
+
+    @classmethod
+    def _extract_infinite_queries_from_floors(cls, floors):
+        if not isinstance(floors, list):
+            return []
+        prioritized = []
+        other = []
+        seen = set()
+        for floor in floors:
+            if not isinstance(floor, dict):
+                continue
+            is_task_floor = str(floor.get("module_key") or "").strip() == "mi_task_floor"
+            for q in floor.get("query_list") or []:
+                if not isinstance(q, dict) or q.get("resolver") != "infinite-task":
+                    continue
+                sign = str(q.get("sign") or "").strip()
+                param_raw = q.get("parameter")
+                if not sign or not param_raw:
+                    continue
+                param_str = param_raw if isinstance(param_raw, str) else json.dumps(param_raw, separators=(",", ":"))
+                try:
+                    param_obj = json.loads(param_str)
+                except ValueError:
+                    param_obj = None
+                if isinstance(param_obj, dict) and not is_task_floor:
+                    type_list = param_obj.get("taskTypeList")
+                    if isinstance(type_list, list) and type_list:
+                        parsed_types = {cls._safe_int(t) for t in type_list}
+                        if cls.TASK_TYPE not in parsed_types:
+                            continue
+                key = (sign, param_str)
+                if key in seen:
+                    continue
+                seen.add(key)
+                entry = {
+                    "resolver": "infinite-task",
+                    "sign": sign,
+                    "parameter": param_str,
+                    "variable": q.get("variable") if isinstance(q.get("variable"), dict) else {},
+                }
+                if is_task_floor:
+                    prioritized.append(entry)
+                else:
+                    other.append(entry)
+        return prioritized + other
+
+    @classmethod
+    def _extract_checkin_candidates_from_batch(cls, batch_res, fallback_time_ms):
+        if not isinstance(batch_res, dict):
+            return []
+        data = batch_res.get("data") if isinstance(batch_res.get("data"), dict) else {}
+        result_list = data.get("result_list")
+        if not isinstance(result_list, list):
+            return []
+        candidates = []
+        for block in result_list:
+            if not isinstance(block, dict):
+                continue
+            components = block.get("components")
+            if not isinstance(components, list):
+                continue
+            for comp in components:
+                if not isinstance(comp, dict):
+                    continue
+                raw_type = comp.get("taskType") if comp.get("taskType") is not None else comp.get("type")
+                if cls._safe_int(raw_type) != cls.TASK_TYPE:
+                    continue
+                server_ms = cls._safe_int(comp.get("serverTime")) or fallback_time_ms
+                cand = cls._build_candidate(
+                    act_id=comp.get("actId"),
+                    task_id=comp.get("taskId") or comp.get("id"),
+                    task_name=comp.get("taskName"),
+                    start_time=comp.get("startTime"),
+                    end_time=comp.get("endTime"),
+                    server_time_ms=server_ms,
+                    from_task_floor=True,
+                    can_do=comp.get("canDo"),
+                )
+                if cand:
+                    candidates.append(cand)
+        return candidates
+
+    def _request_json(self, method, url, **kwargs):
+        resp, err = self._request(method, url, **kwargs)
         if err or resp is None:
             return None, err, 0
         try:
@@ -343,6 +596,104 @@ class MiShopCheckIn:
         except ValueError:
             return None, f"接口返回非 JSON (HTTP {resp.status_code})", resp.status_code
         return data, "", resp.status_code
+
+    def _call_mtop(self, url, payload_obj):
+        return self._request_json("POST", url, json=[{}, payload_obj])
+
+    def _fetch_venue_entry_from_personal_home(self):
+        payload = {}
+        for k in ("lat", "lng"):
+            if self.cookie_dict.get(k):
+                payload[k] = self.cookie_dict[k]
+        res, err, _ = self._call_mtop(self.PERSONAL_HOME_URL, payload)
+        if err or not isinstance(res, dict) or res.get("code") != 0:
+            return None
+        data = res.get("data") if isinstance(res.get("data"), dict) else {}
+        assets = data.get("personalAssets") if isinstance(data.get("personalAssets"), dict) else {}
+        remind = assets.get("miGoldRemindInfos")
+        items = remind if isinstance(remind, list) else [remind]
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            entry = self._parse_venue_entry(item.get("jumpUrl"))
+            if entry:
+                return entry
+        return None
+
+    def _fetch_checkin_ids_from_venue(self, page_id, pdl, sign, entry_source):
+        params = {"page_id": page_id, "pdl": pdl, "sign": sign}
+        page_res, page_err, _ = self._request_json(
+            "GET",
+            self.VENUE_PAGE_URL,
+            params=params,
+            headers={"Content-Type": None},
+        )
+        if page_err or not isinstance(page_res, dict) or page_res.get("code") != 0:
+            return None, ""
+
+        server_time_ms = self._extract_server_time_ms(page_res)
+        page_data = page_res.get("data") if isinstance(page_res.get("data"), dict) else {}
+        floors = page_data.get("floors")
+        page_candidates = self._extract_checkin_candidates_from_floors(floors, server_time_ms)
+        best = max(page_candidates, key=self._candidate_rank) if page_candidates else None
+        best_src = f"{entry_source}/venue/page" if best else ""
+        if best and best["is_active"]:
+            return best, best_src
+
+        queries = self._extract_infinite_queries_from_floors(floors)
+        if queries:
+            batch_res, batch_err, _ = self._request_json(
+                "POST",
+                self.VENUE_BATCH_URL,
+                params=params,
+                json={"query_list": queries},
+            )
+            if not batch_err and isinstance(batch_res, dict) and batch_res.get("code") == 0:
+                batch_time_ms = self._extract_server_time_ms(batch_res) or server_time_ms
+                batch_candidates = self._extract_checkin_candidates_from_batch(batch_res, batch_time_ms)
+                if batch_candidates:
+                    batch_best = max(batch_candidates, key=self._candidate_rank)
+                    if best is None or self._candidate_rank(batch_best) > self._candidate_rank(best):
+                        best = batch_best
+                        best_src = f"{entry_source}/venue/batch"
+
+        return best, best_src
+
+    def _resolve_checkin_ids(self):
+        if self.custom_act_id and self.custom_task_id:
+            self.act_id = self.custom_act_id
+            self.task_id = self.custom_task_id
+            return
+
+        venue_entries = []
+        seen_entries = set()
+        home_entry = self._fetch_venue_entry_from_personal_home()
+        if home_entry:
+            venue_entries.append((home_entry, "personalHome"))
+            seen_entries.add(home_entry)
+
+        default_entry = (self.DEFAULT_VENUE_PAGE_ID, self.DEFAULT_VENUE_PDL, self.DEFAULT_VENUE_SIGN)
+        if default_entry not in seen_entries:
+            venue_entries.append((default_entry, f"page_{self.DEFAULT_VENUE_PAGE_ID}"))
+
+        best_cand = None
+        best_src = ""
+        for (pid, pdl, sign), entry_src in venue_entries:
+            cand, src = self._fetch_checkin_ids_from_venue(pid, pdl, sign, entry_src)
+            if cand and (best_cand is None or self._candidate_rank(cand) > self._candidate_rank(best_cand)):
+                best_cand = cand
+                best_src = src
+            if best_cand and best_cand["is_active"]:
+                break
+
+        if best_cand:
+            self.act_id = self.custom_act_id or best_cand["act_id"]
+            self.task_id = self.custom_task_id or best_cand["task_id"]
+            print(f"[动态获取] actId={self.act_id}, taskId={self.task_id} (来源: {best_src})")
+        else:
+            self.act_id = self.custom_act_id or self.DEFAULT_ACT_ID
+            self.task_id = self.custom_task_id or self.DEFAULT_TASK_ID
+            print(f"[动态获取] 会场接口未返回签到任务，回退默认 ID: actId={self.act_id}, taskId={self.task_id}")
 
     def _finish_task(self, task_token, rows):
         done_res, done_err, done_status = self._call_mtop(
@@ -367,7 +718,7 @@ class MiShopCheckIn:
                 series = done_data.get("doneInSeriesCount")
             if series not in (None, ""):
                 rows.append(("连续签到", f"{series} 天"))
-        elif any(kw in done_msg for kw in self.ALREADY_KEYWORDS):
+        elif any(kw in done_msg for kw in self.ALREADY_KEYWORDS) or done_res.get("code") in (10002, 20003, 200001):
             rows.append(("签到结果", f"今日已签到{f' ({done_msg})' if done_msg else ''}"))
         else:
             reason = done_msg or f"code={done_res.get('code')}"
@@ -384,6 +735,8 @@ class MiShopCheckIn:
         if label:
             rows.append(("账号", label))
 
+        self._resolve_checkin_ids()
+
         do_res, do_err, do_status = self._call_mtop(
             self.DO_URL,
             {"taskId": self.task_id, "actId": self.act_id},
@@ -398,7 +751,7 @@ class MiShopCheckIn:
             task_token = str(do_data.get("taskToken") or "").strip()
             if task_token:
                 self._finish_task(task_token, rows)
-            elif any(kw in do_msg for kw in self.ALREADY_KEYWORDS) or do_res.get("code") in (10002, 20003):
+            elif any(kw in do_msg for kw in self.ALREADY_KEYWORDS) or do_res.get("code") in (10002, 20003, 200001):
                 rows.append(("签到结果", f"今日已签到{f' ({do_msg})' if do_msg else ''}"))
             else:
                 reason = do_msg or f"code={do_res.get('code')}"

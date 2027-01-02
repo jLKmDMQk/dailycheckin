@@ -296,7 +296,7 @@ ql raw https://raw.githubusercontent.com/jLKmDMQk/dailycheckin/standalone-script
 
 - **`MISHOP_COOKIE`**（必填，同时兼容 `MISHOP_COOKIES`、`MI_SHOP_COOKIE`）：
   - 推荐使用配套 [surge_ql_cookie.sgmodule](./surge/surge_ql_cookie.sgmodule) 抓包并**自动写入青龙**（同时采集 `serviceToken`、`userId`、`d-id`、`d-model`、`UA`）。
-- **`MISHOP_ACT_ID`** / **`MISHOP_TASK_ID`**（可选）：活动换期时覆盖默认活动 ID / 任务 ID。
+- **`MISHOP_ACT_ID`** / **`MISHOP_TASK_ID`**（可选）：脚本默认每次运行通过 `personalHome` → `venue/page`（`venue/batch` 兜底）自动动态获取当前生效的活动 ID / 任务 ID，仅需手动强制覆盖时配置。
 - **`MISHOP_UA`** / **`MISHOP_PROXY`** / **`MISHOP_RETRY`**（默认 `3`）/ **`MISHOP_NOTIFY_TITLE`**（可选）。
 
 ### `ql_youpin.py`
